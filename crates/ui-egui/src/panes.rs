@@ -5051,14 +5051,15 @@ fn symbology(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             size_by_rows(app, ui, &l);
         }
     }
-    // A line layer's widths by a field (#3684), as a stream network by its order.
-    if g == GeometryType::Polyline && rustgis_engine::map::symbol_by::SizeBy::applies_to(&l) {
-        ui.add_space(8.0);
-        size_by_rows(app, ui, &l);
-    }
     if matches!(g, GeometryType::Polyline | GeometryType::Point) && !l.graphics {
         ui.add_space(8.0);
         line_strokes_editor(app, ui, &l, t);
+    }
+    // A line layer's widths by a field (#3684), as a stream network by its order: after its
+    // strokes, whose widths that follow the symbol follow it.
+    if g == GeometryType::Polyline && rustgis_engine::map::symbol_by::SizeBy::applies_to(&l) {
+        ui.add_space(8.0);
+        size_by_rows(app, ui, &l);
     }
     if l.has_geometry(GeometryType::Polygon) && !l.graphics {
         ui.add_space(8.0);
