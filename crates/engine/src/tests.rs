@@ -3745,7 +3745,17 @@ fn a_line_layer_is_widened_by_a_field() {
     assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("widths by order")), "drawn as on the map: nothing to say");
     let style: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let line = style["layers"].as_array().unwrap().iter().find(|l| l["type"] == "line").unwrap();
-    assert_eq!(line["paint"]["line-width"][2], json!(["interpolate", ["linear"], ["to-number", ["get", "order"]], 1.0, 0.5, 5.0, 6.0]));
+    let own = f64::from(s.map().layer(id).unwrap().renderer.base_symbol().stroke_width);
+    assert_eq!(
+        line["paint"]["line-width"],
+        json!([
+            "case",
+            ["==", ["typeof", ["get", "order"]], "number"],
+            ["min", 100.0, ["interpolate", ["linear"], ["to-number", ["get", "order"]], 1.0, 0.5, 5.0, 6.0]],
+            own
+        ]),
+        "the widths between the values, capped as on the map; without a number, the symbol's own as on the map"
+    );
     // Grown by area on the map, the style's straight line is said.
     s.run("layer.sizeBy", &json!({"layer": "Rivers", "scaling": "area"})).unwrap();
     let mark = s.notice_mark();

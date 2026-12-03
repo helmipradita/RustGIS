@@ -1024,9 +1024,20 @@ pub fn web_style(l: &Layer) -> Value {
                 .filter(|b| rustgis_map::symbol_by::SizeBy::applies_to(l) && b.max > b.min && l.dataset.field_index(&b.field).is_some());
             let line_width = match by {
                 Some(b) => {
-                    let (lo, hi) = (f64::from(b.width(b.min)), f64::from(b.width(b.max)));
-                    let grows = json!(["interpolate", ["linear"], ["to-number", prop(&b.field)], b.min, lo, b.max, hi]);
-                    json!(["case", ["==", ["typeof", prop(&b.field)], "number"], grows, width.max(1.0)])
+                    // As the map draws them: the ends as set, the width between them capped at
+                    // MAX_WIDTH (a file can hold ends past it); a feature without a number at the
+                    // symbol's own width.
+                    let grows = json!([
+                        "interpolate",
+                        ["linear"],
+                        ["to-number", prop(&b.field)],
+                        b.min,
+                        f64::from(b.min_size),
+                        b.max,
+                        f64::from(b.max_size)
+                    ]);
+                    let capped = json!(["min", f64::from(rustgis_map::symbol_by::MAX_WIDTH), grows]);
+                    json!(["case", ["==", ["typeof", prop(&b.field)], "number"], capped, width])
                 }
                 None => json!(width.max(1.0)),
             };

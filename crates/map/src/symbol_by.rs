@@ -435,7 +435,7 @@ impl<'a> Styler<'a> {
         };
         // A line the mapping draws 0 wide (or an expression after it) draws nothing.
         if self.widths {
-            return if self.unwidened(row, &sym) { no_width(sym) } else { sym };
+            return if self.drawn_zero_wide(row, &sym) { no_width(sym) } else { sym };
         }
         // A size mapping's or Proportional Symbols' size of 0 draws nothing.
         if self.sized.is_some() || matches!(self.layer.renderer, crate::Renderer::Proportional { .. }) { hide_zero(sym) } else { sym }
@@ -444,13 +444,13 @@ impl<'a> Styler<'a> {
     /// Whether the row is a line its width mapping draws 0 wide (`sym` as [`Styler::apply`] gives
     /// it): nothing of it is drawn, its stacked strokes of their own width neither. A row the
     /// mapping leaves at its symbol's width (no number) draws as the symbol does.
-    fn unwidened(&self, row: usize, sym: &Symbol) -> bool {
+    fn drawn_zero_wide(&self, row: usize, sym: &Symbol) -> bool {
         self.widths && sym.stroke_width == 0.0 && self.mapped_size(row).is_some()
     }
 
     /// A line's stacked strokes, none where its mapping draws it 0 wide.
     fn strokes_for(&self, row: usize, sym: &Symbol, strokes: &'a [LineStroke]) -> &'a [LineStroke] {
-        if self.unwidened(row, sym) { &[] } else { strokes }
+        if self.drawn_zero_wide(row, sym) { &[] } else { strokes }
     }
 
     pub fn symbol(&self, row: usize) -> Symbol {
