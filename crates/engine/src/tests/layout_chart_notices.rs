@@ -278,3 +278,105 @@ fn a_report_says_nothing_of_charts_with_no_losses_or_with_no_layout_page() {
     s.run("layout.update", &json!({"element": id, "bars": 2, "visible": false})).unwrap();
     assert!(reported(&mut s, "pdf").is_empty(), "hidden");
 }
+
+/// The form of a chart (#2860): a treemap set and taken back, refused where its boxes wouldn't add
+/// up (grouped, taking a mean), drawn as bars again when its statistic becomes one, and a form it
+/// doesn't know refused; the keys a treemap doesn't read are named, kept for its bars.
+#[test]
+fn a_charts_form_is_set_refused_and_let_go() {
+    use rustgis_map::layout::{ChartForm, ElementKind};
+    let mut s = shops();
+    let form = |s: &Session, id: u64| match s.project.layouts[0].element(id as u32).map(|e| &e.kind) {
+        Some(ElementKind::Chart { form, .. }) => *form,
+        _ => panic!("a chart"),
+    };
+    let tree = chart(&mut s, json!({"form": "treemap"}));
+    assert_eq!(form(&s, tree), ChartForm::Treemap);
+    let p = json!({"kind": "chart", "layer": "Shops", "field": "n", "group": "region", "statistic": "mean", "form": "treemap"});
+    let refused = s.run("layout.addElement", &p).unwrap_err();
+    assert!(refused.contains("can't be drawn as a treemap"), "{refused}");
+    for bad in [json!("pie"), json!(3), json!(true)] {
+        let refused = s.run("layout.update", &json!({"element": tree, "form": bad})).unwrap_err();
+        assert!(refused.contains("form is \"bars\" or \"treemap\""), "{bad}: {refused}");
+    }
+    // Taking a mean, it is drawn as bars again, and says so.
+    let t = said(&mut s, "layout.update", json!({"element": tree, "statistic": "mean"}));
+    assert!(t.iter().any(|t| t.contains("drawn as bars again, no longer as a treemap")), "{t:?}");
+    assert_eq!(form(&s, tree), ChartForm::Bars);
+    let refused = s.run("layout.update", &json!({"element": tree, "form": "treemap"})).unwrap_err();
+    assert!(refused.contains("can't be drawn as a treemap"), "{refused}");
+    // Summing again it takes it, its layer unread for its form alone.
+    s.run("layout.update", &json!({"element": tree, "statistic": "sum", "form": "treemap"})).unwrap();
+    assert_eq!(form(&s, tree), ChartForm::Treemap);
+    let t = said(&mut s, "layout.update", json!({"element": tree, "order": "ascending", "mirror": true}));
+    assert!(t.iter().any(|t| t == "a treemap doesn't read order, mirror: kept for when the chart is drawn as bars"), "{t:?}");
+    let t = said(&mut s, "layout.update", json!({"element": tree, "values": true}));
+    assert!(!t.iter().any(|t| t.contains("doesn't read")), "{t:?}");
+    let t = said(&mut s, "layout.update", json!({"element": tree, "form": "bars", "order": "layer"}));
+    assert!(!t.iter().any(|t| t.contains("doesn't read")), "{t:?}");
+    assert_eq!(form(&s, tree), ChartForm::Bars);
+    // Undo gives it its treemap back.
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(form(&s, tree), ChartForm::Treemap);
+    // Added with a key it doesn't read, it says so too.
+    let mark = s.notice_mark();
+    chart(&mut s, json!({"form": "treemap", "stack": "kind"}));
+    let t: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert!(t.iter().any(|t| t.contains("a treemap doesn't read stack")), "{t:?}");
+    // Only charts take a form.
+    s.run("layout.addElement", &json!({"kind": "rectangle"})).unwrap();
+    let rect = s.project.layouts[0].elements.last().unwrap().id;
+    assert!(s.run("layout.update", &json!({"element": rect, "form": "treemap"})).unwrap_err().contains("only charts"));
+    assert!(
+        s.run("layout.addElement", &json!({"kind": "table", "layer": "Shops", "form": "treemap"})).unwrap_err().contains("only charts")
+    );
+    s.run("layout.update", &json!({"element": rect, "form": null})).unwrap();
+}
+
+/// A treemap says how many bars get no box (zero or below) and how many boxes have no room for
+/// their names, when added, resized and exported (#2860); a clean one says neither.
+#[test]
+fn a_treemap_says_what_it_leaves_out() {
+    const NO_ROOM: &str = "have no room for their names: they keep their colour, unnamed, until the chart is larger";
+    let mut s = shops();
+    let mark = s.notice_mark();
+    let clean = chart(&mut s, json!({"form": "treemap", "title": ""}));
+    s.run("layout.update", &json!({"element": clean, "w": 80, "h": 60})).unwrap();
+    let t: Vec<String> = s.notices_since(mark).iter().map(|n| n.text.clone()).collect();
+    assert!(!t.iter().any(|t| t.contains("box")), "{t:?}");
+    assert!(!exported(&mut s, "png").iter().any(|t| t.contains("box")));
+    // Regions summing to zero and below.
+    let mut ds =
+        Dataset::new("Sites", GeometryType::Point, vec![Field::new("region", FieldType::Text), Field::new("n", FieldType::Double)]);
+    for (region, n) in [("A", 5.0), ("B", 0.0), ("C", -1.0), ("C", -2.0), ("D", 3.0)] {
+        ds.push(Some(Geometry::Point(rustgis_data::Coord::new(0.0, 0.0))), vec![Data::Text(region.into()), Data::Float(n)]);
+    }
+    s.map_mut().add_dataset(ds);
+    const NO_BOX: &str = "2 bars of the chart get no box: their values are zero or below, with no area";
+    let p = json!({"kind": "chart", "layer": "Sites", "field": "n", "group": "region", "form": "treemap", "w": 80, "h": 60});
+    let t = said(&mut s, "layout.addElement", p);
+    assert!(t.iter().any(|t| t == NO_BOX), "{t:?}");
+    let sites = s.project.layouts[0].elements.last().unwrap().id as u64;
+    // Drawn as bars, they are bars.
+    let t = said(&mut s, "layout.update", json!({"element": sites, "form": "bars"}));
+    assert!(!t.iter().any(|t| t.contains("no box")), "{t:?}");
+    let t = said(&mut s, "layout.update", json!({"element": sites, "form": "treemap"}));
+    assert!(t.iter().any(|t| t == NO_BOX), "{t:?}");
+    // Too short for its title and a line of boxes: resized, it says so.
+    let t = said(&mut s, "layout.update", json!({"element": sites, "w": 8, "h": 6}));
+    let head = "the chart's title leaves its boxes no room: it draws as a placeholder until its box is taller";
+    assert!(t.iter().any(|t| t == head), "{t:?}");
+    // Without its title, its boxes are too small for their names.
+    let t = said(&mut s, "layout.update", json!({"element": sites, "title": ""}));
+    assert!(
+        t.iter()
+            .any(|t| t.ends_with(NO_ROOM)
+                || t.ends_with("has no room for its name: it keeps its colour, unnamed, until the chart is larger")),
+        "{t:?}"
+    );
+    assert!(!t.iter().any(|t| t == head), "{t:?}");
+    let all = exported(&mut s, "png");
+    assert!(all.iter().any(|t| t == &of(&s, sites, NO_BOX)), "{all:?}");
+    assert!(all.iter().any(|t| t.contains("no room for")), "{all:?}");
+    assert!(!all.iter().any(|t| t.contains(&format!("({clean})"))), "the clean one isn't named: {all:?}");
+}

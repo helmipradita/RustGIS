@@ -358,6 +358,8 @@ pub(crate) fn color(p: &Value, k: &str, d: Rgba) -> Result<Rgba, String> {
 pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResult {
     const NO_PICTURE: &str = "a picture needs an image or a path";
     let kind = ps(p, "kind").ok_or("kind is required")?;
+    // What a chart's form doesn't read of what it is given (#2860).
+    let mut unread = None;
     // A profile reads its own keys (#2863 part 2), several of them other kinds' too.
     if kind == "profile" {
         return add_profile(s, p);
@@ -663,6 +665,11 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
             if let Some(said) = stack_or_refuse(p, &mut o)? {
                 return Err(said);
             }
+            // So is its form; the keys it doesn't read are kept, and said.
+            if let Some(said) = form_or_refuse(p, &mut o)? {
+                return Err(said);
+            }
+            unread = unread_by_form(p, &o);
             // Not given: the first numeric field, or for a count the field it groups by.
             let field = match given_name(p, "field", "a field's name")? {
                 Some(fl) => ds.field_index(fl).and_then(|i| ds.fields.get(i)).ok_or_else(|| format!("no field '{fl}'"))?,
@@ -699,6 +706,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 max: o.max,
                 hide_labels: o.hide_labels,
                 bar_outline: o.bar_outline,
+                form: o.form,
             };
             ("Chart Frame", place(p, l, (pw * 0.55, ph * 0.6, pw * 0.4, ph * 0.35))?, k)
         }
@@ -872,6 +880,9 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
         say_raster_keys(s, i, id);
     }
     if kind == "chart" {
+        if let Some(said) = unread {
+            s.notify(said, false);
+        }
         say_chart_losses(s, i, id);
     }
     say_table_cut(s, i, id);
@@ -1346,6 +1357,7 @@ const ADD_CHART_KEYS: &[&str] = &[
     "max",
     "hideLabels",
     "barOutline",
+    "form",
 ];
 
 /// Keys read by `layout.addElement` for a rectangle (#3074).
