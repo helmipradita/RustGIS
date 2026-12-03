@@ -2340,10 +2340,13 @@ fn layer_row(app: &mut RustGisApp, ui: &mut Ui, l: &Layer, scale: f64, reorder: 
             Some(e) => e.to_string(),
             None => l.renderer.field().unwrap_or("").to_string(),
         };
-        ui.horizontal(|ui| {
-            ui.add_space(74.0);
-            ui.label(egui::RichText::new(field).size(11.0).color(t.text_dim));
-        });
+        // A single symbol's line widths by a field (#3684) have no classed field: their rows name it.
+        if !field.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(74.0);
+                ui.label(egui::RichText::new(field).size(11.0).color(t.text_dim));
+            });
+        }
         // At most 40 classes, then the size rows the legend ends with.
         let sizes = l.with_size_legend(Vec::new()).len().min(vector_legend.len());
         let (classes, sized) = vector_legend.split_at(vector_legend.len() - sizes);
