@@ -2587,9 +2587,11 @@ fn a_treemaps_data_is_largest_first_and_unstacked() {
     // Values of zero and below have no area.
     let d = chart(serde_json::json!({"field": "people", "group": "region", "form": "treemap"})).chart_data(&ds).unwrap();
     assert_eq!(d.without_area(), 1);
-    let none =
-        ChartData { bars: vec![(3.0, "a".into()), (0.0, "b".into()), (-1.0, "c".into()), (f64::NAN, "d".into())], ..ChartData::default() };
-    assert_eq!(none.without_area(), 3);
+    let none = ChartData {
+        bars: vec![(3.0, "a".into()), (0.0, "b".into()), (-1.0, "c".into()), (f64::NAN, "d".into()), (f64::INFINITY, "e".into())],
+        ..ChartData::default()
+    };
+    assert_eq!(none.without_area(), 4);
     assert_eq!(ChartData::default().without_area(), 0);
 }
 
@@ -2636,22 +2638,49 @@ fn a_treemap_squarifies_its_boxes_in_proportion_to_their_values() {
     assert!(huge.iter().all(Option::is_some), "{huge:?}");
     let (_, _, w, h) = huge[0].unwrap();
     assert!(near(w * h, 50.0), "{w} × {h}");
+    // A value so small beside the largest that its part rounds to nothing keeps a box, however
+    // thin, and no box is past a number.
+    let tiny = treemap(&[1e308, 1e-308, 1e-308], (0.0, 0.0, 10.0, 10.0));
+    for b in &tiny {
+        let (x, y, w, h) = b.unwrap();
+        assert!([x, y, w, h].iter().all(|v| v.is_finite() && *v >= 0.0), "{tiny:?}");
+    }
+    // The Other bar comes last though it is larger than the bar before it.
+    let other = treemap(&[5.0, 1.0, 3.0], (0.0, 0.0, 9.0, 1.0));
+    assert!(other.iter().all(|b| b.is_some_and(|(_, _, w, h)| w * h > 0.0)), "{other:?}");
     // A tall box lays its rows across, the largest at the top.
     let tall = treemap(&[2.0, 1.0, 1.0], (0.0, 0.0, 2.0, 4.0));
     assert_eq!(tall[0], Some((0.0, 0.0, 2.0, 2.0)));
 }
 
 /// Text on a chart's shape is black on a light fill and white on a dark one, a see-through fill
-/// taken over the white page (#2860).
+/// taken over what the page shows under it (#2860).
 #[test]
 fn a_charts_ink_contrasts_with_its_shape() {
+    let chart_ink_on_white = |fill: Rgba| chart_ink_on(fill, Rgba::rgb(0xFF, 0xFF, 0xFF));
+    // A faint black over black paper is black: white ink on it.
+    assert_eq!(chart_ink_on(Rgba([0, 0, 0, 64]), Rgba::rgb(0, 0, 0)), Rgba::rgb(0xFF, 0xFF, 0xFF));
+    // An opaque fill is read alone, whatever is behind it.
+    assert_eq!(chart_ink_on(Rgba::rgb(0xFF, 0xEB, 0x3B), Rgba::rgb(0, 0, 0)), Rgba::rgb(0, 0, 0));
     let (black, white) = (Rgba::rgb(0, 0, 0), Rgba::rgb(0xFF, 0xFF, 0xFF));
-    assert_eq!(chart_ink_on(Rgba::rgb(0xFF, 0xFF, 0xFF)), black);
-    assert_eq!(chart_ink_on(Rgba::rgb(0xFF, 0xEB, 0x3B)), black);
-    assert_eq!(chart_ink_on(Rgba::rgb(0, 0, 0)), white);
+    assert_eq!(chart_ink_on_white(Rgba::rgb(0xFF, 0xFF, 0xFF)), black);
+    assert_eq!(chart_ink_on_white(Rgba::rgb(0xFF, 0xEB, 0x3B)), black);
+    assert_eq!(chart_ink_on_white(Rgba::rgb(0, 0, 0)), white);
     // The bars' blue is light enough for black, by contrast.
-    assert_eq!(chart_ink_on(CHART_BAR), black);
-    assert_eq!(chart_ink_on(Rgba::rgb(0x1F, 0x3A, 0x93)), white);
-    assert_eq!(chart_ink_on(Rgba::rgb(0x8B, 0x45, 0x13)), white);
-    assert_eq!(chart_ink_on(Rgba([0, 0, 0, 20])), black);
+    assert_eq!(chart_ink_on_white(CHART_BAR), black);
+    assert_eq!(chart_ink_on_white(Rgba::rgb(0x1F, 0x3A, 0x93)), white);
+    assert_eq!(chart_ink_on_white(Rgba::rgb(0x8B, 0x45, 0x13)), white);
+    assert_eq!(chart_ink_on_white(Rgba([0, 0, 0, 20])), black);
+}
+
+/// A map series' page shows a feature with its margin alone, however small (a parcel isn't lost
+/// in a kilometre around it); a lone point, with no size to take a margin of, 0.01° around it.
+#[test]
+fn a_series_page_shows_a_small_feature_with_its_margin_alone() {
+    let parcel = rustgis_geom::Extent::new(7.0, 46.0, 7.002, 46.001);
+    let shown = series_extent(&parcel, 0.1);
+    assert!((shown.width() - 0.0024).abs() < 1e-12 && (shown.height() - 0.0012).abs() < 1e-12, "{shown:?}");
+    let point = rustgis_geom::Extent::new(7.0, 46.0, 7.0, 46.0);
+    let shown = series_extent(&point, 0.1);
+    assert!((shown.width() - 0.02).abs() < 1e-12 && (shown.height() - 0.02).abs() < 1e-12, "{shown:?}");
 }

@@ -24,6 +24,8 @@ use crate::{RustGisApp, Slot};
 /// The desktop pane's pieces another interface draws the conversation with.
 pub use crate::assistantpane::{approval_details, error, reply};
 
+type PointRead = (u64, Slot<Result<rustgis_engine::cmd::reads::Read, String>>, std::sync::Arc<rustgis_engine::analysis::control::Control>);
+
 /// Where a response lands.
 pub(crate) type Reply = Slot<Result<HttpResponse, rustgis_assistant::Error>>;
 /// A streamed reply's pieces, as they arrive.
@@ -55,6 +57,7 @@ pub struct AssistantState {
     pub(crate) late_pictures: usize,
     /// The request out: its generation and where its response lands.
     pub(crate) inflight: Option<(u64, Reply)>,
+    point_read: Option<PointRead>,
     /// The pieces of the request out's reply, as they stream in (desktop).
     pub(crate) chunks: Option<(u64, Chunks)>,
     /// The settings form is open.
@@ -127,7 +130,9 @@ pub struct AssistantState {
     pub(crate) threads: crate::agentthreads::Threads,
     /// The user lets agents' requests through without asking (off unless chosen).
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) agents_auto: bool,
+    pub(crate) agents_access: AssistantAccess,
+    #[cfg(not(target_arch = "wasm32"))]
+    agents_access_upgrade_checked: bool,
     /// The saved ChatGPT registrations, read once (the file is locked across processes) and
     /// again after a sign-in, sign-out or selection.
     #[cfg(not(target_arch = "wasm32"))]
@@ -330,6 +335,77 @@ pub fn access_choices() -> Vec<(AssistantAccess, &'static str)> {
     choices
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AGENT_WINDOWS_ACCESS: &str = "assistant_agent_windows_access";
+
+#[cfg(not(target_arch = "wasm32"))]
+const LEGACY_AGENTS_AUTO: &str = "assistant_agents_auto";
+
+/// The remembered level: Ask or Project folder. Unknown or missing levels act as Ask, and Full
+/// access is never restored, as for the built-in assistant.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn outside_access(app: &RustGisApp, key: &str) -> AssistantAccess {
+    match pref(app, key).as_deref() {
+        Some("project") => AssistantAccess::ProjectFolder,
+        _ => AssistantAccess::Ask,
+    }
+}
+
+/// Remembers Ask or Project folder. Full access lasts until RustGIS closes, so it leaves the
+/// remembered level as it was.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_outside_access(app: &RustGisApp, key: &str, level: AssistantAccess) {
+    if key == AGENT_WINDOWS_ACCESS {
+        // The old switch meant a different grant. A downgrade must not revive it.
+        save_pref(app, LEGACY_AGENTS_AUTO, "off");
+    }
+    match level {
+        AssistantAccess::Ask => save_pref(app, key, "ask"),
+        AssistantAccess::ProjectFolder => save_pref(app, key, "project"),
+        AssistantAccess::Full => {}
+    }
+}
+
+/// Tells users about the retired automatic-approval switch when they reach agent windows.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn notice_agent_access_upgrade(app: &mut RustGisApp) {
+    if std::mem::replace(&mut app.assistant.agents_access_upgrade_checked, true)
+        || pref(app, AGENT_WINDOWS_ACCESS).is_some()
+        || pref(app, LEGACY_AGENTS_AUTO).as_deref() != Some("on")
+    {
+        return;
+    }
+    app.session.notify(
+        tl!("Agent windows now start at Ask. To use automatic approval, choose Full access under Agent window access in the Assistant settings."),
+        false,
+    );
+    save_pref(app, LEGACY_AGENTS_AUTO, "off");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn outside_access_picker(ui: &mut egui::Ui, label: &str, level: AssistantAccess) -> Option<AssistantAccess> {
+    let folder_hint = tl!("Also opens supported files and creates new exports in the saved project's folder.");
+    let full_hint = tl!(
+        "Also uses files, the internet, scripts and installed plugins until RustGIS closes. Protected files, SQL and changes to app settings still ask."
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(label);
+        let mut picked = None;
+        for (value, name, hint) in [
+            (AssistantAccess::Ask, tl!("Ask"), tl!("Project edits run. Files, the internet, SQL, scripts and plugins ask.")),
+            (AssistantAccess::ProjectFolder, tl!("Project folder"), folder_hint),
+            (AssistantAccess::Full, tl!("Full access"), full_hint),
+        ] {
+            let response = ui.selectable_label(level == value, name).on_hover_text(hint);
+            if response.clicked() {
+                picked = Some(value);
+            }
+        }
+        picked
+    })
+    .inner
+}
+
 /// Why the chosen level acts as Ask just now, if it does: Project folder without a folder.
 pub fn access_note(app: &mut RustGisApp) -> Option<&'static str> {
     if app.assistant.access != AssistantAccess::ProjectFolder {
@@ -506,14 +582,14 @@ pub(crate) fn ensure_loaded(app: &mut RustGisApp, ctx: &egui::Context) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        app.assistant.agents_auto = pref(app, "assistant_agents_auto").as_deref() == Some("on");
+        app.assistant.agents_access = outside_access(app, AGENT_WINDOWS_ACCESS);
     }
     // The skills switched on (the plugins' too), and the local agents the user allows (desktop).
     agent.set_skills(rustgis_assistant::skills::installed());
     app.assistant.access = remembered_access(app);
     agent.set_access(app.assistant.access);
     #[cfg(not(target_arch = "wasm32"))]
-    agent.set_agents_auto(app.assistant.agents_auto);
+    agent.set_agents_auto(app.assistant.agents_access == AssistantAccess::Full);
     app.assistant.skills_rev = rustgis_engine::plugins::revision();
     #[cfg(not(target_arch = "wasm32"))]
     if app.assistant.local_agents {
@@ -860,6 +936,9 @@ pub(crate) fn apply_config(app: &mut RustGisApp, cfg: Config) {
 
 /// Forgets the request out: its response, the pieces of it and a retry waiting.
 fn drop_request(state: &mut AssistantState) {
+    if let Some((_, _, control)) = state.point_read.take() {
+        control.cancel();
+    }
     state.inflight = None;
     state.chunks = None;
     state.retry = None;
@@ -928,6 +1007,38 @@ pub(crate) fn follow(app: &mut RustGisApp, step: Step, ctx: &egui::Context) {
     // A command it ran, approved, may have turned its own extension off: nothing more is sent,
     // and the next frame stops the run.
     if !app.session.extensions().is_on(rustgis_engine::extensions::ASSISTANT.id) {
+        return;
+    }
+    if step == Step::Read {
+        let Some(agent) = &mut app.assistant.agent else {
+            return;
+        };
+        let generation = agent.generation();
+        let Some(ahead) = agent.take_read() else {
+            return;
+        };
+        let control = rustgis_engine::analysis::control::Control::stoppable();
+        let slot = Slot::default();
+        let out = slot.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ctl = control.clone();
+            let diagnostics = app.session.diagnostics.capture();
+            crate::work_off_frame("assistant-identify", &slot, move || {
+                let _diagnostics = diagnostics.enter();
+                *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ahead.run(&ctl));
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let wake = ctx.clone();
+            ahead.run_async(Box::new(move |answer| {
+                *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer);
+                wake.request_repaint();
+            }));
+        }
+        app.assistant.point_read = Some((generation, slot, control));
+        ctx.request_repaint();
         return;
     }
     if let Step::Retry(after) = step {
@@ -1091,6 +1202,18 @@ pub(crate) fn poll(app: &mut RustGisApp, ctx: &egui::Context) {
         if !app.assistant.asked.is_empty() {
             app.assistant.hold();
             app.session.notify(tl!("The assistant is busy; stop it or wait for it to finish."), true);
+        }
+    }
+    if let Some((generation, slot, _)) = &app.assistant.point_read {
+        let generation = *generation;
+        let answer = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let Some(answer) = answer {
+            app.assistant.point_read = None;
+            if let Some(step) = with_agent(app, |agent, s| agent.finish_read(generation, answer, s)) {
+                follow(app, step, ctx);
+            }
+        } else {
+            ctx.request_repaint_after(web_time::Duration::from_millis(100));
         }
     }
     // The reply's text so far, as it streams in.
@@ -1806,4 +1929,23 @@ pub(crate) fn peer_replaced(app: &mut RustGisApp) {
     // Not sent into the peer's project: it stays in the box.
     app.assistant.hold();
     app.assistant.always = false;
+}
+
+#[cfg(test)]
+mod point_read_tests {
+    use super::*;
+
+    #[test]
+    fn identify_pending_point_read_uses_bounded_polling() {
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::Project::default()));
+        app.assistant.point_read = Some((0, crate::Slot::default(), rustgis_engine::analysis::control::Control::stoppable()));
+        let ctx = egui::Context::default();
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| poll(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(delay >= std::time::Duration::from_millis(50) && delay <= std::time::Duration::from_millis(100), "{delay:?}");
+    }
 }

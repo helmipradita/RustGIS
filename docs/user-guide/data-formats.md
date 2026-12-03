@@ -153,7 +153,11 @@ identify and the raster tools work on it as on a file's. The layer holds an over
 (every band, about two million values), from which its statistics, histograms and tools read, as a
 file too large to hold whole is opened from an overview; zoomed in past it, the map reads the part
 in view at the resolution it needs as it draws, and draws it with the layer's style and the
-overview's statistics, so the image looks the same at every zoom. Until a part's tiles arrive, the
+overview's statistics, so the image looks the same at every zoom. Identify reads the original,
+full-resolution pixel of every band, even where the overview has no data. Its pop-up says it is
+reading until the values arrive, and reports no-data or a failed read without substituting overview
+values. Values rounded to 32-bit floats are labelled. Spectral point picks, spectral zones and
+surface elevation still use the held overview and give a notice when they do. Until a part's tiles arrive, the
 level zoomed from stands in for them. A turned layer (Rotation in the Symbology pane) is drawn from
 the overview it holds: zoomed in past it, the map says so and an export refuses it. The Source tab
 of its properties says the image's full size and that it is read in place. The desktop app adds the
@@ -753,8 +757,8 @@ were rounded, and Export Raster, which writes the rounded values, says so again.
 | KML, KMZ, GPX | Data › Export to `.kml`, `.kmz` or `.gpx` | Placemarks named by a `name` field, if there is one; KML/KMZ writes a text field named exactly `description` as the placemark description, keeping its text and column name on re-import. A description containing characters XML 1.0 cannot represent is refused with a count and feature location. KML/KMZ write non-null attributes to extended data. A text field named exactly `id` is explicitly typed as a string, preserving numeric-looking identifiers and whitespace on re-import. KML/KMZ declare field names in a Schema, including columns with no non-null values. Blank field names and empty declarations coalesced into fixed KML columns cannot retain their original definition and are reported. Reserved-name collisions are reported when read. GPX writes only the name and geometry, so other attributes are not kept, and the export names them. Features without geometry are left out. |
 | GeoJSON, KML, GPX, CSV, CSV with WKT | Analyze › Workflows › Data Interop (`data.convert`; `"format": "geojson"`, `"kml"`, `"gpx"`, `"csv"` or `"wkt"`) | Returns text when `"path"` is omitted; a streamed layer requires a path to avoid returning only its loaded view. Desktop conversion asks for a file first, then reads the whole source in the background with progress and Cancel. GeoJSON and CSV read a chunk at a time where supported; KML, GPX and WKT need the whole layer within the memory limit. |
 | GeoTIFF / Cloud-optimised GeoTIFF | Data › Export Raster (`share.exportRaster`) | Untiled GeoTIFF by default; `"cog": true` writes 512-pixel tiles, Deflate compression and overviews. Writes the loaded raster's resolution (an overview when that is what was opened), the selected band or its colour bands. A WMS, WMTS or XYZ tile layer (`"tiles"`) is written as its tiles at one zoom, RGBA in Web Mercator (see [Sharing](sharing.md#exporting)). The web app's Export Raster downloads an ordinary GeoTIFF. |
-| PNG | Publish › Export Map (`share.exportMap`) | Configurable DPI, with labels, scale bar and tile credits. |
-| GeoTIFF of the map view | Publish › Export Map to `.tif` (`share.exportMap`) | The view as an RGB GeoTIFF in the map's projection, with labels but no scale bar; tile credits in the Copyright tag; `"cog": true` for a cloud-optimised one. Flat, untilted maps of the Earth only (see [Exporting](sharing.md#exporting)). |
+| PNG | Publish › Export Map (`share.exportMap`) | Configurable DPI, with labels, scale bar and credits. |
+| GeoTIFF of the map view | Publish › Export Map to `.tif` (`share.exportMap`) | The view as an RGB GeoTIFF in the map's projection, with labels but no scale bar; the map's credits (its tile layers' and other layers') in the Copyright tag; `"cog": true` for a cloud-optimised one. Flat, untilted maps of the Earth only (see [Exporting](sharing.md#exporting)). |
 | PDF | Layouts, reports, presentations and the map view (Print Map), as vectors; a layout's map frames georeferenced (GeoPDF) | |
 | Wavefront OBJ, STL, glTF | Publish › Export To 3D, Share As › Web Scene | Polygons extruded by a field. STL is binary and triangles only (no lines). |
 | Web map, OGC API Features, MapLibre style | Publish › Share As | Open-format files that need no server: see [Sharing](sharing.md). |

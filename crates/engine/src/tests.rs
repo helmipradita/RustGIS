@@ -152,6 +152,8 @@ mod layout_panel_cut;
 #[path = "tests/layout_chart_notices.rs"]
 mod layout_chart_notices;
 
+#[path = "tests/layer_credit.rs"]
+mod layer_credit;
 #[path = "tests/layout_credits.rs"]
 mod layout_credits;
 #[path = "tests/layout_page_scale.rs"]
@@ -24585,6 +24587,45 @@ fn plugin_tools_run_in_the_geoprocessing_pane() {
     rustgis_plugins::unload("eng-tools");
 }
 
+/// A generator with an optional input can create the first layer, both through the command
+/// and the desktop Tools pane's background path (#3561).
+#[test]
+fn plugin_tools_run_on_an_empty_map() {
+    use crate::cmd::gp::{plugin_complete, plugin_start};
+    use rustgis_plugins::tools::Control;
+    #[cfg(not(target_arch = "wasm32"))]
+    if isolate_process_test("tests::plugin_tools_run_on_an_empty_map") {
+        return;
+    }
+    let mut pkg = rustgis_plugins::Package::from_zip(&rustgis_plugins::testing::package("eng-empty-map", &[])).unwrap();
+    pkg.manifest.tools[0].params[0].required = false;
+    rustgis_plugins::load(pkg, "test").unwrap();
+    let mut empty = Session::new(Project::default());
+    let error = empty.run("gp.run", &json!({"tool": "buffer", "params": {"distance": 50}})).unwrap_err();
+    assert!(error.contains("required"), "{error}");
+    let tool = "plugin:eng-empty-map/m";
+    for background in [false, true] {
+        let mut s = Session::new(Project::default());
+        let missing = json!({"input": "Missing"});
+        let error = if background {
+            plugin_start(&mut s, tool, &missing).err().unwrap()
+        } else {
+            s.run("gp.run", &json!({"tool": tool, "params": missing})).unwrap_err()
+        };
+        assert!(error.contains("Missing"), "{error}");
+        assert!(s.map().layers.is_empty());
+        if background {
+            let run = plugin_start(&mut s, tool, &json!({})).unwrap();
+            plugin_complete(&mut s, run.id, run.run(&Control::default())).unwrap();
+            s.run("gp.finish", &json!({"id": run.id})).unwrap();
+        } else {
+            s.run("gp.run", &json!({"tool": tool, "params": {}})).unwrap();
+        }
+        assert_eq!(s.map().layer_by_name("Made").unwrap().dataset.features.len(), 1);
+    }
+    rustgis_plugins::unload("eng-empty-map");
+}
+
 #[test]
 fn plugin_tools_run_off_the_session() {
     // This snapshot-fitting scenario needs stable accounts; connection tests rotate the
@@ -37780,7 +37821,9 @@ fn cog_tile_layers_of_older_projects_open_as_rasters() {
     assert_eq!(names[names.len() - 2..], ["Scene", "Aerial"], "{names:?}");
     assert_eq!(t.map().tiles.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Series"]);
     // Scene's settings a raster layer hasn't are said to be dropped, once; Aerial had none.
-    let said = |t: &Session| t.notices.iter().filter(|n| n.text.contains("which have no attribution, legend, overlay, zoom range")).count();
+    // Its attribution is the raster layer's credit now, kept rather than dropped.
+    assert_eq!(t.map().layers.iter().find(|l| l.name == "Scene").unwrap().credit.as_deref(), Some("© Example"));
+    let said = |t: &Session| t.notices.iter().filter(|n| n.text.contains("which have no legend, overlay, zoom range")).count();
     assert_eq!(said(&t), 1, "{:?}", t.notices.last());
     assert!(t.notices.iter().any(|n| n.text.contains("not kept for Scene") && !n.text.contains("Aerial")), "{:?}", t.notices.last());
     t.run("map.zoomIn", &Value::Null).unwrap();
@@ -37808,7 +37851,7 @@ fn a_cog_tile_layer_added_this_session_stays_one_until_the_project_opens_again()
     s.run("map.import", &json!({"text": serde_json::to_string(&other).unwrap()})).unwrap();
     assert_eq!(scene(&s), Some((TileKind::Cog, "© Example".to_string())), "converted by a repair");
     assert!(s.project.maps[0].layer_by_name("Scene").is_none());
-    assert!(!s.notices.iter().any(|n| n.text.contains("which have no attribution")), "{:?}", s.notices);
+    assert!(!s.notices.iter().any(|n| n.text.contains("raster layers read in place, which have no")), "{:?}", s.notices);
     // An older map file's plain COG tile layer opens as a raster layer read in place as it is
     // imported.
     let mut old = serde_json::to_value(rustgis_map::Map::new("Old")).unwrap();
@@ -45318,6 +45361,7 @@ mod ogc_server;
 
 mod ogc_dataset;
 
+mod qgis_atlas;
 mod qgis_import_ahead;
 mod qgis_layouts;
 mod qgis_services;
@@ -60405,6 +60449,30 @@ fn reads_made_ahead_are_taken_by_the_command() {
     control.cancel();
     assert!(ahead.run(&control).err().unwrap().contains("cancelled"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_ahead_preparation_panics_return_incident_errors() {
+    use crate::policy::{Call, Scope};
+    for scoped in [false, true] {
+        let mut s = Session::new(Project::default());
+        let index = s.registry.commands.iter().position(|spec| spec.id == "identify").unwrap();
+        let inputs = s.registry.commands[index].inputs;
+        s.registry.commands[index].inputs = Some(|_, _| panic!("read preparation regression"));
+        let params = json!({"lon":10.5,"lat":45.5});
+        let result = if scoped {
+            s.start_scoped_archive_read(Scope::peer(), &Call::command("identify", params.clone()), None)
+        } else {
+            crate::cmd::reads::read_ahead(&mut s, "identify", &params)
+        };
+        let error = result.err().expect("a preparation panic becomes a command error");
+        assert!(error.starts_with("Identify failed unexpectedly, a bug in RustGIS (incident "), "{error}");
+        assert!(!error.contains("read preparation regression"), "panic details stay in the incident");
+        assert_eq!(rustgis_data::incident::named(&error).unwrap().message, "read preparation regression");
+        assert!(s.policy_user(), "the scoped entry restores the original caller");
+        s.registry.commands[index].inputs = inputs;
+        assert!(crate::cmd::reads::read_ahead(&mut s, "identify", &params).is_ok(), "a caught panic does not poison later reads");
+    }
 }
 
 /// Read admission, the first real source read and delivery retain one revocable owner.

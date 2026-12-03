@@ -92,8 +92,8 @@ loss_codes! {
     DroppedCopyright => (
         "dropped.copyright",
         Dropped,
-        "Copyright text could not be read or written in a raster's tag, or differs from the first input's and was not kept in the mosaic.",
-        "Keep the source credits and include the required attribution when sharing the raster."
+        "Copyright text could not be read or written in a raster's tag, or differs from the first input's and was not kept in the mosaic, or a credit was left out of a map's credit line.",
+        "Keep the source credits and include the required attribution when sharing the raster or map; shorten long layer credits (`layer.credit`) so the credit line holds them all."
     ),
     DroppedValue => (
         "dropped.value",
@@ -220,6 +220,12 @@ loss_codes! {
         Approximated,
         "Curves, circles, rotated boxes or edges that follow the Earth's curve were read, drawn or written as straight segments.",
         "Keep the source file where exact curves matter: RustGIS draws curves as straight segments."
+    ),
+    ApproximatedOverview => (
+        "approximated.overview",
+        Approximated,
+        "An in-place raster's overview values were used instead of full-resolution samples.",
+        "Load the whole raster before reading spectral zones or assigning surface elevations when full-resolution values matter."
     ),
     ApproximatedResolution => (
         "approximated.resolution",

@@ -3818,8 +3818,16 @@ impl RustGisApp {
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
         // Names and values made from interface text are data from here on.
         i18n::unmark_params(&mut params);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(answer) = self.browser_identify(id, &params) {
+            return answer;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.session.statistics_need_read_ahead(self.reads_off_frame);
+        #[cfg(not(target_arch = "wasm32"))]
+        if id == "identify" && self.reads_off_frame && params.get("defer").and_then(rustgis_engine::cmd::bool_value) != Some(true) {
+            return self.identify_in_popup(&params);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.reads_off_frame {
             if id == "service.layers" {
@@ -3920,6 +3928,32 @@ impl RustGisApp {
             }
         }
         self.run_with_prepared(id, params, AppDispatch::Direct)
+    }
+
+    /// Generic browser Identify uses the popup's asynchronous pixel reader, just as Explore does.
+    /// Explicitly deferred calls keep returning candidates without starting a read.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn browser_identify(&mut self, id: &str, params: &Value) -> Option<Result<Value, String>> {
+        if id != "identify" || params.get("defer").and_then(rustgis_engine::cmd::bool_value) == Some(true) {
+            return None;
+        }
+        Some(self.identify_in_popup(params))
+    }
+
+    fn identify_in_popup(&mut self, params: &Value) -> Result<Value, String> {
+        let mark = self.session.notice_mark();
+        let ahead = rustgis_engine::cmd::reads::read_ahead(&mut self.session, "identify", params)
+            .inspect_err(|error| self.command_failed("identify", error, mark))?;
+        let info = ahead.identify_candidates().cloned().unwrap_or(Value::Null);
+        let coord = |key| params.get(key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+        if let (false, Some(lon), Some(lat)) = (info.is_null(), coord("lon"), coord("lat")) {
+            let map = self.session.project.active_map;
+            self.map.popup = Some(mapview::Popup::new(info.clone(), rustgis_engine::geom::Coord::new(lon, lat), map, self.session.opened));
+            mapview::start_pixel_read(self, ahead);
+        } else {
+            self.map.popup = None;
+        }
+        Ok(info)
     }
 
     /// Reports failures before engine dispatch as well as execution, without repeating its notice.
@@ -4973,17 +5007,12 @@ impl RustGisApp {
                             i18n::fmt("ui.mcpRelay: port {port} is not a port number (0 to 65535)", &[("port", &v.to_string())])
                         })?,
                     };
-                    let relay = rustgis_assistant::relay::Relay::start(port)?;
+                    let relay = rustgis_assistant::relay::Relay::start_connected(port, connectui::relay_access(self))?;
                     // Where it is, for clients and setup scripts; the relay works without it.
                     if let Err(e) = relay.publish_endpoint() {
                         log::warn!("MCP relay: could not publish its endpoint file: {e}");
                     }
-                    // With agents turned on in the assistant settings, they may use files and the
-                    // network without asking (--yes); otherwise what each asks for decides.
-                    relay.set_allow_access(connectui::enabled(self));
-                    // What agents do to the user's project is kept, for review.
                     relay.set_audit_dir(rustgis_assistant::audit::dir());
-                    relay.set_full_access(connectui::full_access(self));
                     // The relay only queues; the frame runs the messages, so a queued message
                     // asks for the frame that will run it. Before the first frame there is no
                     // context yet; `logic` gives the relay its wake once one exists.
@@ -5023,13 +5052,8 @@ impl RustGisApp {
             "ui.identify" => {
                 // The engine checks the coordinates; the popup reuses them.
                 let (lon, lat) = (p.get("lon").cloned().unwrap_or(Value::Null), p.get("lat").cloned().unwrap_or(Value::Null));
-                let v = self.session.run("identify", &json!({"lon": lon, "lat": lat, "tolerancePx": 5}))?;
-                if let (false, Some(lon), Some(lat)) = (v.is_null(), lon.as_f64(), lat.as_f64()) {
-                    let map = self.session.project.active_map;
-                    self.map.popup = Some(mapview::Popup::new(v, rustgis_engine::geom::Coord::new(lon, lat), map, self.session.opened));
-                } else {
-                    self.map.popup = None;
-                }
+                let params = json!({"lon": lon, "lat": lat, "tolerancePx": 5});
+                self.identify_in_popup(&params)?;
             }
             "ui.shortcuts.set" | "ui.shortcuts.reset" | "ui.shortcuts.export" | "ui.shortcuts.import" => {
                 return shortcutfile::run(self, id, p);
@@ -7649,6 +7673,7 @@ impl RustGisApp {
 
     /// Per-frame work that doesn't draw (theme, fonts, files that arrived).
     pub fn logic(&mut self, ctx: &egui::Context) {
+        mapview::follow_pixels(self, ctx);
         if ctx.plugin_opt::<i18n::LogicalOutput>().is_none() {
             ctx.add_plugin(i18n::LogicalOutput);
         }
@@ -7689,6 +7714,7 @@ impl RustGisApp {
             // command started later binds it instead of meeting it mid-run (#1626). This runs every
             // frame; after the first call it returns at once.
             earthaccessui::restore(self, ctx);
+            let opened = self.session.opened;
             if let Some(relay) = self.relay.clone() {
                 // A relay started before the first frame has no wake yet; now there is a context
                 // to ask for repaints with.
@@ -7744,6 +7770,10 @@ impl RustGisApp {
                     }
                     None => {}
                 }
+            }
+            if self.session.opened != opened {
+                self.reset_replaced_project();
+                self.sync_after_session_change();
             }
         }
         // A project an agent or a script opened, before the frame draws the old one's fields.
@@ -8229,7 +8259,10 @@ impl RustGisApp {
         chrome::about(self, &ctx);
         problemreport::show(self, &ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        agentthreads::windows(self, &ctx);
+        {
+            agentthreads::windows(self, &ctx);
+            connectui::approval_window(self, &ctx);
+        }
         // The keys that follow a click of this frame, now that the panes have taken it and the
         // dialogs it opened are up. Before the notices, which a key that can't run adds to.
         chrome::late_keys(self, &ctx);
@@ -10449,6 +10482,45 @@ mod record_tests {
         assert_eq!(app.ui.table_reads.len(), 1, "{:?}", app.session.notices);
         // Its held fetches are let go, so its read ends with the test.
         fetches.lock().unwrap().drain(..).for_each(|done| done(Err("the test ended".into())));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_bridge_project_replacement_retires_pending_table_reads() {
+        let mut app = RustGisApp::with_sample();
+        let url = "https://example.invalid/old.parquet".to_string();
+        let id = app.session.download_started();
+        let params = json!({"url": url});
+        app.ui.table_reads.push(crate::TableRead { id, url, probe: params.clone(), params, slot: Default::default() });
+        let held = std::sync::Arc::downgrade(&app.ui.table_reads[0].slot);
+        let opened = app.session.opened;
+
+        let folder = tempfile::tempdir().unwrap();
+        let bridge = rustgis_assistant::filebridge::FileBridge::start_in(folder.path().into()).unwrap();
+        bridge.set_access(rustgis_assistant::AssistantAccess::Ask);
+        let (wake, changed) = std::sync::mpsc::channel();
+        bridge.set_wake(Box::new(move || {
+            let _ = wake.send(());
+        }));
+        std::fs::write(bridge.command_path(), "project.new {}").unwrap();
+        changed.recv_timeout(std::time::Duration::from_secs(5)).expect("the bridge published the settled script");
+        app.file_bridge = Some(bridge.clone());
+
+        let ctx = egui::Context::default();
+        let frame = |app: &mut RustGisApp| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.logic(ui.ctx()));
+            output.textures_delta.clear();
+        };
+        frame(&mut app);
+        let (approval, _) = bridge.pending().expect("replacing the project needs approval");
+        assert_eq!(app.session.opened, opened);
+        assert_eq!(app.ui.table_reads.len(), 1);
+        bridge.decide(approval, true);
+        frame(&mut app);
+        assert_ne!(app.session.opened, opened);
+        assert!(app.ui.table_reads.is_empty());
+        assert!(held.upgrade().is_none(), "the old project's read is no longer wanted");
+        assert!(!app.session.download_is_pending(id));
     }
 
     /// A project an agent or a script opened (the MCP relay runs commands on the session, past
