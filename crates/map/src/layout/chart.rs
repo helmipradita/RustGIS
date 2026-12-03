@@ -123,9 +123,11 @@ pub fn chart_form_refusal(form: ChartForm, group: Option<&str>, statistic: StatK
 /// y, w, h)`, its area in proportion to its value, in the order given; none for a value that has
 /// no area (zero or below, or not finite). Laid out squarified (Bruls, Huizing and van Wijk,
 /// "Squarified Treemaps", 2000): rows along the box's shorter side, each row taking values while
-/// that keeps its boxes nearer square, from the top left. Values come largest first for boxes near
-/// square; in another order they are laid out all the same. The values are taken as parts of the
-/// largest, so values near the largest number add up without passing it.
+/// that keeps its boxes nearer square, in the order given from the top left. Values come largest
+/// first for boxes near square; in another order (a chart's Other bar last, which may be larger)
+/// they are laid out all the same. The values are taken as parts of the largest, so values near
+/// the largest number add up without passing it; a part so small it rounds to nothing keeps the
+/// smallest area there is, so every value with an area has a box, however thin.
 pub fn treemap(values: &[f64], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Option<(f64, f64, f64, f64)>> {
     let mut out = vec![None; values.len()];
     let largest = values.iter().copied().filter(|v| v.is_finite()).fold(0.0_f64, f64::max);
@@ -133,8 +135,12 @@ pub fn treemap(values: &[f64], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Option
         return out;
     }
     // Each value with an area, as a part of the largest (at most 1), and the box's area each takes.
-    let parts: Vec<(usize, f64)> =
-        values.iter().enumerate().filter(|(_, v)| v.is_finite() && **v > 0.0).map(|(i, v)| (i, v / largest)).collect();
+    let parts: Vec<(usize, f64)> = values
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.is_finite() && **v > 0.0)
+        .map(|(i, v)| (i, (v / largest).max(f64::MIN_POSITIVE)))
+        .collect();
     let total: f64 = parts.iter().map(|(_, p)| p).sum();
     if total.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return out;
@@ -170,7 +176,9 @@ pub fn treemap(values: &[f64], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Option
         let mut along = 0.0;
         for (n, (i, a)) in row.iter().enumerate() {
             // The last box of a row ends at the row's end.
-            let len = if n + 1 == row.len() { side - along } else { a / sum * side };
+            // A row whose areas round to nothing shares its side evenly.
+            let share = if sum > 0.0 { a / sum } else { 1.0 / row.len() as f64 };
+            let len = if n + 1 == row.len() { side - along } else { share * side };
             let b = if wide { (bx, by + along, thick, len) } else { (bx + along, by, len, thick) };
             if let Some(slot) = out.get_mut(*i) {
                 *slot = Some(b);
@@ -188,15 +196,16 @@ pub fn treemap(values: &[f64], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Option
 }
 
 /// The ink written on a chart's shape of colour `fill` (#2860): black or white, whichever contrasts
-/// more with it (by WCAG's relative luminance), a see-through fill taken over a white page.
-pub fn chart_ink_on(fill: Rgba) -> Rgba {
+/// more with it (by WCAG's relative luminance), a see-through fill taken over `behind`, what the
+/// page shows under the chart (its paper, or the element's background).
+pub fn chart_ink_on(fill: Rgba, behind: Rgba) -> Rgba {
     let a = f64::from(fill.a()) / 255.0;
-    let channel = |c: u8| {
-        // Over white, then from sRGB to linear light.
-        let v = (f64::from(c) / 255.0) * a + (1.0 - a);
+    let channel = |c: u8, under: u8| {
+        // Over what is behind it, then from sRGB to linear light.
+        let v = (f64::from(c) / 255.0) * a + (f64::from(under) / 255.0) * (1.0 - a);
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
     };
-    let l = 0.2126 * channel(fill.r()) + 0.7152 * channel(fill.g()) + 0.0722 * channel(fill.b());
+    let l = 0.2126 * channel(fill.r(), behind.r()) + 0.7152 * channel(fill.g(), behind.g()) + 0.0722 * channel(fill.b(), behind.b());
     // Contrast with black (l + 0.05) / 0.05 against white's 1.05 / (l + 0.05): equal at about 0.179.
     if (l + 0.05) * (l + 0.05) >= 1.05 * 0.05 { Rgba::rgb(0, 0, 0) } else { Rgba::rgb(0xFF, 0xFF, 0xFF) }
 }
@@ -224,6 +233,9 @@ pub struct ChartLook {
     pub bar_outline: Option<ChartOutline>,
     /// The form it is drawn in, as it is read ([`ElementKind::chart_form`]).
     pub form: ChartForm,
+    /// What the page shows under it, opaque: its paper, or its element's background over that.
+    /// White unless the page that draws it says otherwise; a treemap's ink is chosen over it.
+    pub paper: Rgba,
 }
 
 /// A chart's bar outline (#2487 part 4b): its colour and width in points. A key left out of a
@@ -267,6 +279,7 @@ impl Default for ChartLook {
             hide_labels: false,
             bar_outline: None,
             form: ChartForm::Bars,
+            paper: Rgba::rgb(0xFF, 0xFF, 0xFF),
         }
     }
 }
@@ -352,9 +365,11 @@ pub struct ChartData {
 
 impl ChartData {
     /// The bars whose value is zero or below, which a form drawing parts of a whole
-    /// ([`ChartForm::is_whole`]) draws no shape for: they have no area.
+    /// ([`ChartForm::is_whole`]) draws no shape for: they have no area. A value that isn't finite
+    /// is counted too, as [`treemap`] draws no box for it, though a chart's data holds none (its
+    /// statistics past a number's range are left out and counted in `out_of_range`).
     pub fn without_area(&self) -> usize {
-        self.bars.iter().filter(|(v, _)| v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)).count()
+        self.bars.iter().filter(|(v, _)| !v.is_finite() || v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)).count()
     }
 }
 

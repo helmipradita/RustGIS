@@ -155,20 +155,19 @@ fn treemap(
     if title_h > 0.0 && room_h < line {
         return Err(NoBoxes::Head);
     }
-    // Laid out a half gap past the box, each box a half gap in from its edges: the outer ones reach
-    // the box's edges, and two boxes have a whole gap between them.
+    // Laid out in the room under the title, each box a half gap in from each edge it shares with
+    // another, so two boxes have a whole gap between them and the outer ones reach the room's edges.
     let gap = ppp;
     let values: Vec<f64> = data.bars.iter().map(|(v, _)| *v).collect();
-    let around = (r.x() - gap / 2.0, r.y() + title_h - gap / 2.0, r.width() + gap, room_h + gap);
-    let boxes = rustgis_map::layout::treemap(&values, (f64::from(around.0), f64::from(around.1), f64::from(around.2), f64::from(around.3)));
+    let (top, bottom) = (r.y() + title_h, r.bottom());
+    let room = (f64::from(r.x()), f64::from(top), f64::from(r.width()), f64::from(room_h));
+    let boxes = rustgis_map::layout::treemap(&values, room);
     let (pad, line_h) = (2.0 * ppp, px * 1.2);
     let mut unnamed = 0;
     for (i, ((v, name), b)) in data.bars.iter().zip(&boxes).enumerate() {
         let Some((x, y, w, h)) = *b else { continue };
-        let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
-        // A box no wider (or higher) than the gap is drawn without it, so it keeps its colour.
-        let (x, w) = if w > gap { (x + gap / 2.0, w - gap) } else { (x, w) };
-        let (y, h) = if h > gap { (y + gap / 2.0, h - gap) } else { (y, h) };
+        let (x, w) = inset(x as f32, w as f32, (r.x(), r.right()), gap);
+        let (y, h) = inset(y as f32, h as f32, (top, bottom), gap);
         let colour = data.colors.get(i).copied().flatten().unwrap_or(look.bar_color);
         if let Some(pm) = pm.as_deref_mut() {
             fill(pm, colour, x, y, w, h);
@@ -185,21 +184,39 @@ fn treemap(
         }
         let width = |t: &str| text::measure(t, px / 1.33, false);
         let room_w = w - 2.0 * pad;
-        let fits = (!named || wrap_at_spaces(name, room_w, &width).map(|lines| text.extend(lines)).is_some())
-            && value.as_ref().is_none_or(|t| width(t) <= room_w);
+        let lines = if named { wrap_at_spaces(name, room_w, &width) } else { Some(Vec::new()) };
+        let fits = lines.is_some() && value.as_ref().is_none_or(|t| width(t) <= room_w);
+        text.extend(lines.unwrap_or_default());
         text.extend(value);
         if !fits || text.len() as f32 * line_h > h - 2.0 * pad {
             unnamed += 1;
             continue;
         }
         if let Some(pm) = pm.as_deref_mut() {
-            let ink = rustgis_map::layout::chart_ink_on(colour);
+            let ink = rustgis_map::layout::chart_ink_on(colour, look.paper);
             for (n, t) in text.iter().enumerate() {
                 text::text_at(pm, t, x + pad, y + pad + line_h * (n as f32 + 0.5), px, ink, false, text::Align::Left, false);
             }
         }
     }
     Ok(unnamed)
+}
+
+/// A treemap box's start and length along one side, `at` and `len`, a half `gap` in from each end
+/// it shares with another box: not at the room's ends (`edges`), which the boxes reach. A box too
+/// short for its gaps gives them up to half its length, and one under a pixel is drawn a pixel
+/// long, as a bar's stretch is, so it keeps its colour; either way it stays inside the room.
+fn inset(at: f32, len: f32, (lo, hi): (f32, f32), gap: f32) -> (f32, f32) {
+    let near = |a: f32, b: f32| (a - b).abs() <= 1e-3;
+    let start = if near(at, lo) { 0.0 } else { gap / 2.0 };
+    let end = if near(at + len, hi) { 0.0 } else { gap / 2.0 };
+    // Each end's gap scaled to leave at least half the box.
+    let scale = if start + end > len / 2.0 && start + end > 0.0 { len / 2.0 / (start + end) } else { 1.0 };
+    let (at, len) = (at + start * scale, len - (start + end) * scale);
+    if len >= 1.0 || hi - lo < 1.0 {
+        return (at, len);
+    }
+    (at.min(hi - 1.0).max(lo), 1.0)
 }
 
 /// The most characters of a name a treemap's box writes: a longer name is left out, its box counted

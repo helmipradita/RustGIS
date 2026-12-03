@@ -1103,7 +1103,8 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   Other bar and colours. On a map of classes (soils, land cover, geology) grouped by the class
   and summing its area, with **Color by class**, the boxes show each class's colour and how much
   of the whole it takes, in a compact block beside the map. The boxes are laid out squarified
-  (Bruls, Huizing and van Wijk, 2000), the largest at the top left and an Other box last, with a
+  (Bruls, Huizing and van Wijk, 2000), the largest first from the top left and an Other box last
+  whatever its size, with a
   thin gap between them and the **Bar outline** inside each one. Each box has its name, wrapped at
   spaces, and its value with **Values** on, in black or white, whichever contrasts more with the
   box. A box too small for its text keeps its colour without it, and the chart says how many do;

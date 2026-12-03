@@ -10405,3 +10405,38 @@ fn a_treemaps_crowded_boxes_are_counted() {
     chart(&mut c, Rect::from_xywh(0.0, 0.0, 200.0, 120.0).unwrap(), &one, &look, INK, 1.0, false);
     assert!(bar_blue(&c, 1, 1) && bar_blue(&c, 198, 118), "the whole chart");
 }
+
+/// A treemap's box too thin for its gaps stays inside the chart and keeps its colour; its ink is
+/// chosen over what the page shows under the chart (#2860).
+#[test]
+fn a_treemaps_thin_box_stays_inside_and_its_ink_reads_over_the_paper() {
+    let red = Rgba::rgb(0xD0, 0x10, 0x10);
+    let data = rustgis_map::layout::ChartData {
+        bars: vec![(1000.0, String::new()), (1.0, String::new())],
+        colors: vec![None, Some(red)],
+        ..Default::default()
+    };
+    let look = ChartLook { form: ChartForm::Treemap, ..ChartLook::default() };
+    // The chart in the middle of a wider canvas: nothing is painted past its right edge.
+    let mut c = Canvas::new(240, 120).unwrap();
+    chart(&mut c, Rect::from_xywh(20.0, 0.0, 200.0, 120.0).unwrap(), &data, &look, INK, 1.0, false);
+    let painted = |x: u32| (0..120).any(|y| c.pixmap().pixel(x, y).is_some_and(|p| p.alpha() > 0));
+    assert!(!painted(221) && !painted(19), "nothing outside the chart");
+    let reddish = (200..221).any(|x| {
+        (0..120).any(|y| c.pixmap().pixel(x, y).map(|p| p.demultiply()).is_some_and(|p| p.alpha() > 0 && p.red() > 150 && p.green() < 60))
+    });
+    assert!(reddish, "the thin box keeps its colour inside the chart");
+    // A faint black box on black paper has its name in white.
+    let faint = rustgis_map::layout::ChartData {
+        bars: vec![(1.0, "Faint".into())],
+        labelled: true,
+        colors: vec![Some(Rgba([0, 0, 0, 64]))],
+        ..Default::default()
+    };
+    let on_black = ChartLook { paper: Rgba::rgb(0, 0, 0), ..look };
+    let mut c = Canvas::new(200, 120).unwrap();
+    c.fill(tiny_skia::Color::BLACK);
+    chart(&mut c, Rect::from_xywh(0.0, 0.0, 200.0, 120.0).unwrap(), &faint, &on_black, INK, 1.0, false);
+    let white = (2..40).flat_map(|x| (2..14).map(move |y| (x, y))).any(|(x, y)| c.pixmap().pixel(x, y).is_some_and(|p| p.red() > 200));
+    assert!(white, "white on the faint black box over black paper");
+}

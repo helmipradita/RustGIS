@@ -1449,6 +1449,8 @@ impl ElementKind {
             hide_labels: *hide_labels,
             bar_outline: chart_outline(*bar_outline),
             form,
+            // The page that draws it says what is under it.
+            paper: ChartLook::default().paper,
         })
     }
 

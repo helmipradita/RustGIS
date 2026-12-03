@@ -4761,6 +4761,28 @@ mod tests {
         }
     }
 
+    /// Each chart form's own capability ([`rustgis_map::layout::ChartForm::capability`], #2860) is one
+    /// this RustGIS reads, required by a saved layout with a chart of that form and by a saved
+    /// command that draws one: a form added with a capability these lists miss fails here, rather
+    /// than being saved without it for an older reader to draw as bars.
+    #[test]
+    fn each_chart_form_requires_its_own_capability() {
+        use rustgis_map::layout::{ChartForm, Element, ElementKind, Layout};
+        for form in ChartForm::ALL {
+            let Some(capability) = form.capability() else { continue };
+            assert!(crate::project::CAPABILITIES.contains(&capability), "{capability} is read");
+            assert!(COMMAND_CAPABILITIES.iter().any(|(c, _)| *c == capability), "{capability} for commands");
+            let params = json!({"kind": "chart", "form": form.code()});
+            assert!(COMMAND_CAPABILITIES.iter().any(|(c, uses)| *c == capability && uses("layout.addElement", &params)));
+            let chart = json!({"id": 2, "name": "Chart", "x": 0, "y": 0, "w": 50, "h": 50,
+                               "kind": {"Chart": {"frame": 1, "layer": "t", "field": "n", "form": form.code()}}});
+            let mut layout = Layout::new("L", 100.0, 100.0);
+            layout.elements.push(serde_json::from_value::<Element>(chart).unwrap());
+            assert!(matches!(layout.elements[0].kind, ElementKind::Chart { .. }));
+            assert_eq!(layout_capabilities(&[layout]), [capability], "{capability} for saved layouts");
+        }
+    }
+
     /// A chart drawn as a treemap (#2860) requires `layout-chart-treemap`, in a saved layout and in
     /// the commands that draw one; bars, the default, need nothing. A treemap it can't draw (grouped,
     /// taking a mean) is drawn as bars but keeps its form, so it still requires it.
