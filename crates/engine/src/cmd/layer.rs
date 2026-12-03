@@ -819,7 +819,7 @@ fn size_by(s: &mut Session, p: &Value) -> CmdResult {
     let on_window = s.statistics_window_thread == Some(std::thread::current().id());
     let l = s.map_mut().layer_mut(id).ok_or("no such layer")?;
     if !matches!(l.geometry_type(), GeometryType::Point | GeometryType::Polyline) || l.graphics {
-        return Err("this works on point and line layers".into());
+        return Err("this works on line and point layers".into());
     }
     // A line layer's mapping sets its lines' widths (#3684).
     let lines = l.geometry_type() == GeometryType::Polyline;

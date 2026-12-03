@@ -3635,7 +3635,7 @@ fn a_classified_point_layer_is_sized_by_a_field() {
         (json!({"layer": "Cities", "field": "pop_max", "min": 5, "max": 5}), "must be above min"),
         (json!({"layer": "Cities", "field": "pop_max", "maxSize": 1e4}), "maxSize is from 0"),
         (json!({"layer": "Cities", "field": "pop_max", "scaling": "cube"}), "scaling is"),
-        (json!({"layer": "Countries", "field": "pop_max"}), "point and line layers"),
+        (json!({"layer": "Countries", "field": "pop_max"}), "line and point layers"),
     ] {
         let err = s.run("layer.sizeBy", &bad).unwrap_err();
         assert!(err.contains(says), "{bad}: {err}");
@@ -3730,7 +3730,7 @@ fn a_line_layer_is_widened_by_a_field() {
     for (bad, says) in [
         (json!({"layer": "Rivers", "field": "order", "maxSize": 150}), "maxSize is from 0 to 100"),
         (json!({"layer": "Rivers", "field": "nowhere"}), "no field named"),
-        (json!({"layer": "Countries", "field": "pop_est"}), "point and line layers"),
+        (json!({"layer": "Countries", "field": "pop_est"}), "line and point layers"),
     ] {
         let err = s.run("layer.sizeBy", &bad).unwrap_err();
         assert!(err.contains(says), "{bad}: {err}");
