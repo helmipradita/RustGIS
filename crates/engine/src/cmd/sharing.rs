@@ -900,7 +900,12 @@ pub(crate) fn note_label_classes(s: &mut Session, kind: &str, p: &Value) {
             return Some(format!("{}'s style draws its points at their classes' sizes: their sizes by {} aren't in it.", l.name, by.field));
         }
         // Only where the style draws them: a field the layer lacks draws no widths in either.
-        if by.scaling != rustgis_map::symbol_by::SizeScaling::Radius && by.max > by.min && l.dataset.field_index(&by.field).is_some() {
+        if width_expression(l) {
+            widths = Some(format!(
+                "{}'s style draws its lines at their symbol's width: on the map its Width expression sets them, over their widths by {}, and neither is in the style.",
+                l.name, by.field
+            ));
+        } else if by.scaling != rustgis_map::symbol_by::SizeScaling::Radius && by.max > by.min && l.dataset.field_index(&by.field).is_some() {
             widths = Some(format!(
                 "{}'s style draws its lines growing in a straight line from {} to {} points: their widths by {} grow by area on the map.",
                 l.name, by.min_size, by.max_size, by.field
@@ -955,6 +960,12 @@ fn one_symbol(r: &Renderer, g: GeometryType) -> rustgis_map::Symbol {
         Renderer::Unique { other, .. } if other.draws(g) => *other,
         r => r.base_symbol(),
     }
+}
+
+/// Whether `l` has a Width expression (`layer.symbolBy` `strokeWidth`), which the map applies
+/// over a width mapping.
+fn width_expression(l: &Layer) -> bool {
+    l.symbol_by.stroke_width.as_deref().is_some_and(|e| !e.trim().is_empty())
 }
 
 /// A MapLibre (version 8) style for a layer, its symbology as expressions over a GeoJSON source.
@@ -1021,7 +1032,10 @@ pub fn web_style(l: &Layer) -> Value {
             let by = l
                 .size_by
                 .as_ref()
-                .filter(|b| rustgis_map::symbol_by::SizeBy::applies_to(l) && b.max > b.min && l.dataset.field_index(&b.field).is_some());
+                .filter(|b| rustgis_map::symbol_by::SizeBy::applies_to(l) && b.max > b.min && l.dataset.field_index(&b.field).is_some())
+                // A Width expression sets the widths on the map, over the mapping: the style has
+                // neither (said when it is made).
+                .filter(|_| !width_expression(l));
             let line_width = match by {
                 Some(b) => {
                     // As the map draws them: the ends as set, the width between them capped at

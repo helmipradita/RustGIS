@@ -3766,6 +3766,20 @@ fn a_line_layer_is_widened_by_a_field() {
             .any(|n| n.text.contains("widths by order grow by area") && n.loss() == Some(rustgis_data::loss::LossCode::ApproximatedStyle)),
         "an approximation, with its loss code"
     );
+    // A Width expression sets the widths on the map: the style leaves the mapping out and says so.
+    s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": "2"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("share.webStyle", &json!({"layer": "Rivers", "path": path})).unwrap();
+    assert!(
+        s.notices_since(mark)
+            .iter()
+            .any(|n| n.text.contains("Width expression") && n.loss() == Some(rustgis_data::loss::LossCode::ApproximatedStyle)),
+        "the expression's widths aren't in the style, with its loss code"
+    );
+    let style: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let line = style["layers"].as_array().unwrap().iter().find(|l| l["type"] == "line").unwrap();
+    assert_eq!(line["paint"]["line-width"], json!(own.max(1.0)), "no widths the map overrides");
+    s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": null})).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     // A saved project requires a reader that keeps line widths, besides sizes.
     let (text, _) = s.project.saved_text(None).unwrap();

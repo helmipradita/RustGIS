@@ -143,7 +143,12 @@ impl SizeBy {
             .map(|v| crate::symbology::LegendEntry {
                 label: format!("{} {}", self.field, crate::symbology::fmt_num(v)),
                 symbol: no_width(Symbol { stroke_width: self.width(v), ..like }),
-                strokes: strokes.iter().map(|st| if grey { LineStroke { color: None, ..*st } } else { *st }).collect(),
+                // Drawn zero wide, the row draws no strokes either, as `Styler::strokes_for` does.
+                strokes: if self.width(v) == 0.0 {
+                    Vec::new()
+                } else {
+                    strokes.iter().map(|st| if grey { LineStroke { color: None, ..*st } } else { *st }).collect()
+                },
                 fills: Vec::new(),
                 fallback: false,
                 count: None,
@@ -940,6 +945,9 @@ mod tests {
         let red = LineStroke { color: Some(Rgba::rgb(200, 0, 0)), ..strokes[0] };
         let grey = by.width_legend(base, &[red], true);
         assert!(grey.iter().all(|e| e.symbol.stroke == crate::symbology::OTHER_FILL && e.strokes[0].color.is_none()), "strokes grey too");
+        // A row drawn zero wide draws no strokes either, as the map's line.
+        let zero = SizeBy { min_size: 0.0, ..by.clone() }.width_legend(base, &strokes, false);
+        assert_eq!(zero.iter().map(|e| e.strokes.len()).collect::<Vec<_>>(), [0, 1, 1]);
         // At most MAX_WIDTH wide, whatever a crafted file holds.
         l.size_by = Some(SizeBy { max_size: MAX_SIZE, ..by.clone() });
         assert_eq!(l.styler(None).symbol(2).stroke_width, MAX_WIDTH);
