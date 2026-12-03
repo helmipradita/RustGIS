@@ -605,6 +605,10 @@ pub fn patch(p: &egui::Painter, r: Rect, s: &Symbol, g: GeometryType, stack: Sta
 /// The one scale layer `l`'s size rows `sized` share, so the largest symbol, or its marks with
 /// their offsets, fills a patch's box (14 points) and the rows keep comparing.
 fn size_rows_scale(l: &Layer, sized: &[LegendEntry]) -> f32 {
+    // A line layer's rows are widths (#3684): the widest fills the box's height.
+    if l.geometry_type() == GeometryType::Polyline {
+        return sized.iter().map(|e| 14.0 / e.symbol.stroke_width).filter(|k| k.is_finite() && *k > 0.0).fold(1.0, f32::min);
+    }
     // The scale that fits each row in half the box: marks scale whole, outlines included, while
     // a plain symbol's outline keeps its width, so only its shape takes the scale.
     let fits = |e: &LegendEntry| {
@@ -654,7 +658,13 @@ fn patch_sized(p: &egui::Painter, r: Rect, s: &Symbol, g: GeometryType, k: Optio
             let a = pos2(r.min.x + 2.0, r.center().y + 3.0);
             let b = pos2(r.center().x, r.center().y - 3.0);
             let c = pos2(r.max.x - 2.0, r.center().y + 1.0);
-            p.add(egui::Shape::line(vec![a, b, c], Stroke::new(s.stroke_width.clamp(1.0, 4.0), c32(s.stroke))));
+            // A width row (`k`) at its width, at the rows' one scale, so the rows compare (#3684);
+            // else between 1 and 4 points.
+            let width = match k {
+                Some(k) => (s.stroke_width * k).clamp(0.0, r.height()),
+                None => s.stroke_width.clamp(1.0, 4.0),
+            };
+            p.add(egui::Shape::line(vec![a, b, c], Stroke::new(width, c32(s.stroke))));
         }
         _ => {
             let rr = r.shrink(2.0);
@@ -10114,6 +10124,25 @@ pub(crate) mod tests {
         assert!(l.fill_layers.is_empty());
         assert!(l.symbol(2).fill.a() > 0);
         assert!(h.query_by_label("No Fill").is_some());
+    }
+
+    /// A line layer's width rows (#3684) are drawn at their widths, at one scale that fits the
+    /// widest in the patch, not clamped to 1 to 4 points as a single symbol's patch is.
+    #[test]
+    fn width_rows_draw_at_their_widths() {
+        use rustgis_engine::map::symbol_by::{SizeBy, SizeScaling};
+        let mut app = RustGisApp::with_sample();
+        let id = layer(&app, "Rivers");
+        let l = app.session.map_mut().layer_mut(id).unwrap();
+        let by = SizeBy { field: "scalerank".into(), min: 1.0, max: 5.0, min_size: 0.5, max_size: 6.0, scaling: SizeScaling::Radius };
+        l.size_by = Some(by.clone());
+        let l = l.clone();
+        let rows = l.with_size_legend(Vec::new());
+        assert_eq!(rows.iter().map(|e| e.symbol.stroke_width).collect::<Vec<_>>(), [0.5, 3.25, 6.0]);
+        assert_eq!(size_rows_scale(&l, &rows), 1.0, "up to 14 points: at their widths");
+        let mut wide = l.clone();
+        wide.size_by = Some(SizeBy { max_size: 28.0, ..by });
+        assert_eq!(size_rows_scale(&wide, &wide.with_size_legend(Vec::new())), 0.5, "the widest fills the patch's height");
     }
 
     /// A size field with no usable automatic range still exposes bounds and can be applied,

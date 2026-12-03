@@ -131,8 +131,8 @@ impl SizeBy {
     /// Legend rows for a line layer's widths: the smallest, middle and largest value, each drawn
     /// as `like` (with its stacked `strokes`, whose widths that follow the symbol follow the row's)
     /// at the mapped width, labelled with the field. In the grey of "all other values" when `grey`
-    /// (beside classes, the rows show widths, not classes), else in `like`'s own colour (a single
-    /// symbol, whose one colour they show). A width of 0 draws nothing, as on the map.
+    /// (beside classes, the rows show widths, not classes: their strokes take it too), else in
+    /// `like`'s own colour (a single symbol, whose one colour they show). A width of 0 draws nothing, as on the map.
     pub fn width_legend(&self, like: Symbol, strokes: &[LineStroke], grey: bool) -> Vec<crate::symbology::LegendEntry> {
         let like = if grey { Symbol { stroke: crate::symbology::OTHER_FILL, ..like } } else { like };
         let (lo, hi) = if self.max > self.min { (self.min, self.max) } else { (self.min, self.min) };
@@ -143,7 +143,7 @@ impl SizeBy {
             .map(|v| crate::symbology::LegendEntry {
                 label: format!("{} {}", self.field, crate::symbology::fmt_num(v)),
                 symbol: no_width(Symbol { stroke_width: self.width(v), ..like }),
-                strokes: strokes.to_vec(),
+                strokes: strokes.iter().map(|st| if grey { LineStroke { color: None, ..*st } } else { *st }).collect(),
                 fills: Vec::new(),
                 fallback: false,
                 count: None,
@@ -937,7 +937,9 @@ mod tests {
         let shown: Vec<_> = rows.iter().map(|e| (e.label.as_str(), e.symbol.stroke_width, e.symbol.stroke)).collect();
         assert_eq!(shown, [("order 1", 0.5, base.stroke), ("order 3", 2.5, base.stroke), ("order 5", 4.5, base.stroke)]);
         assert!(rows.iter().all(|e| e.sized && e.strokes == strokes));
-        assert!(by.width_legend(base, &[], true).iter().all(|e| e.symbol.stroke == crate::symbology::OTHER_FILL));
+        let red = LineStroke { color: Some(Rgba::rgb(200, 0, 0)), ..strokes[0] };
+        let grey = by.width_legend(base, &[red], true);
+        assert!(grey.iter().all(|e| e.symbol.stroke == crate::symbology::OTHER_FILL && e.strokes[0].color.is_none()), "strokes grey too");
         // At most MAX_WIDTH wide, whatever a crafted file holds.
         l.size_by = Some(SizeBy { max_size: MAX_SIZE, ..by.clone() });
         assert_eq!(l.styler(None).symbol(2).stroke_width, MAX_WIDTH);
