@@ -890,10 +890,19 @@ pub(crate) fn note_label_classes(s: &mut Session, kind: &str, p: &Value) {
     if let Some(text) = classes {
         s.notify(text, false);
     }
-    // A size mapping has no MapLibre equivalent written for it: its points keep their classes' sizes.
+    // A size mapping has no MapLibre equivalent written for it: its points keep their classes'
+    // sizes. A line layer's widths are written where they grow in a straight line (#3684).
     let sized = s.layer_id(p).ok().and_then(|id| s.map().layer(id)).and_then(|l| {
         let by = l.size_by.as_ref().filter(|_| rustgis_map::symbol_by::SizeBy::applies_to(l))?;
-        Some(format!("{}'s style draws its points at their classes' sizes: their sizes by {} aren't in it.", l.name, by.field))
+        if !rustgis_map::symbol_by::SizeBy::sets_widths(l) {
+            return Some(format!("{}'s style draws its points at their classes' sizes: their sizes by {} aren't in it.", l.name, by.field));
+        }
+        (by.scaling != rustgis_map::symbol_by::SizeScaling::Radius).then(|| {
+            format!(
+                "{}'s style draws its lines growing in a straight line from {} to {} points: their widths by {} grow by area on the map.",
+                l.name, by.min_size, by.max_size, by.field
+            )
+        })
     });
     if let Some(text) = sized {
         s.notify(text, false);
@@ -999,13 +1008,36 @@ pub fn web_style(l: &Layer) -> Value {
             layers.push(json!({"id": format!("{src}-outline"), "type": "line", "source": src, "paint": {"line-color": color(|s| s.stroke), "line-width": width}}));
         }
         GeometryType::Polyline => {
-            layers.push(json!({"id": format!("{src}-line"), "type": "line", "source": src, "paint": {"line-color": color(|s| s.stroke), "line-width": width.max(1.0), "line-opacity": opacity}}))
+            // Widths by a field (#3684), from its smallest to its largest value in a straight line
+            // (a map's widths by area are said when the style is made); a feature without a number
+            // keeps the symbol's width, as on the map.
+            let by = l
+                .size_by
+                .as_ref()
+                .filter(|b| rustgis_map::symbol_by::SizeBy::applies_to(l) && b.max > b.min && l.dataset.field_index(&b.field).is_some());
+            let line_width = match by {
+                Some(b) => {
+                    let (lo, hi) = (f64::from(b.width(b.min)), f64::from(b.width(b.max)));
+                    let grows = json!(["interpolate", ["linear"], ["to-number", prop(&b.field)], b.min, lo, b.max, hi]);
+                    json!(["case", ["==", ["typeof", prop(&b.field)], "number"], grows, width.max(1.0)])
+                }
+                None => json!(width.max(1.0)),
+            };
+            layers.push(json!({"id": format!("{src}-line"), "type": "line", "source": src, "paint": {"line-color": color(|s| s.stroke), "line-width": line_width, "line-opacity": opacity}}))
         }
         _ => {
             let radius = match &l.renderer {
                 // A constant field (no range to interpolate over) gets one size.
                 Renderer::Proportional { field, min_size, max_size, min, max, .. } if min.is_finite() && max.is_finite() && min < max => {
-                    json!(["interpolate", ["linear"], ["to-number", prop(field)], min, f64::from(*min_size) / 2.0, max, f64::from(*max_size) / 2.0])
+                    json!([
+                        "interpolate",
+                        ["linear"],
+                        ["to-number", prop(field)],
+                        min,
+                        f64::from(*min_size) / 2.0,
+                        max,
+                        f64::from(*max_size) / 2.0
+                    ])
                 }
                 Renderer::Proportional { min_size, max_size, .. } => json!(f64::from(*min_size + *max_size) / 4.0),
                 Renderer::Single(s) => json!(f64::from(s.size) / 2.0),

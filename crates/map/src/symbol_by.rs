@@ -77,8 +77,9 @@ impl SizeScaling {
 
 /// A point layer's marker size from a numeric field, alongside the colours of its Unique Values or
 /// Graduated Colors classes ([`crate::Layer::size_by`]): each feature keeps its class's symbol,
-/// sized by its value. Values from `min` to `max` take sizes from `min_size` to `max_size`
-/// ([`SizeBy::size`]); the field's values are only read, never changed.
+/// sized by its value. On a line layer it sets each line's width instead, under a single symbol
+/// too (a stream network by its Strahler order, #3684). Values from `min` to `max` take sizes from
+/// `min_size` to `max_size` ([`SizeBy::size`]); the field's values are only read, never changed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SizeBy {
     pub field: String,
@@ -102,12 +103,53 @@ impl SizeBy {
         scaled_size(v, self.min, self.max, self.min_size, self.max_size, self.scaling).clamp(0.0, MAX_SIZE)
     }
 
+    /// A line's width for a value, in points: [`SizeBy::size`] no wider than [`MAX_WIDTH`].
+    pub fn width(&self, v: f64) -> f32 {
+        self.size(v).min(MAX_WIDTH)
+    }
+
     /// Whether it applies to `l`: a point layer whose colours come from Unique Values or Graduated
-    /// Colors classes. Otherwise it is kept, unused, for when it does again.
+    /// Colors classes, or a line layer of a single symbol or those classes (its widths). Otherwise
+    /// it is kept, unused, for when it does again.
     pub fn applies_to(l: &Layer) -> bool {
+        use crate::Renderer;
         !l.graphics
-            && l.geometry_type() == rustgis_data::GeometryType::Point
-            && matches!(l.renderer, crate::Renderer::Unique { .. } | crate::Renderer::Graduated { .. })
+            && match l.geometry_type() {
+                rustgis_data::GeometryType::Point => matches!(l.renderer, Renderer::Unique { .. } | Renderer::Graduated { .. }),
+                rustgis_data::GeometryType::Polyline => {
+                    matches!(l.renderer, Renderer::Single(_) | Renderer::Unique { .. } | Renderer::Graduated { .. })
+                }
+                _ => false,
+            }
+    }
+
+    /// Whether it sets line widths on `l` (a line layer) rather than marker sizes.
+    pub fn sets_widths(l: &Layer) -> bool {
+        !l.graphics && l.geometry_type() == rustgis_data::GeometryType::Polyline
+    }
+
+    /// Legend rows for a line layer's widths: the smallest, middle and largest value, each drawn
+    /// as `like` (with its stacked `strokes`, whose widths that follow the symbol follow the row's)
+    /// at the mapped width, labelled with the field. In the grey of "all other values" when `grey`
+    /// (beside classes, the rows show widths, not classes), else in `like`'s own colour (a single
+    /// symbol, whose one colour they show). A width of 0 draws nothing, as on the map.
+    pub fn width_legend(&self, like: Symbol, strokes: &[LineStroke], grey: bool) -> Vec<crate::symbology::LegendEntry> {
+        let like = if grey { Symbol { stroke: crate::symbology::OTHER_FILL, ..like } } else { like };
+        let (lo, hi) = if self.max > self.min { (self.min, self.max) } else { (self.min, self.min) };
+        let mut values = vec![lo, lo / 2.0 + hi / 2.0, hi];
+        values.dedup();
+        values
+            .into_iter()
+            .map(|v| crate::symbology::LegendEntry {
+                label: format!("{} {}", self.field, crate::symbology::fmt_num(v)),
+                symbol: no_width(Symbol { stroke_width: self.width(v), ..like }),
+                strokes: strokes.to_vec(),
+                fills: Vec::new(),
+                fallback: false,
+                count: None,
+                sized: true,
+            })
+            .collect()
     }
 
     /// Legend rows for the sizes: the smallest, middle and largest value, each drawn with `like`'s
@@ -152,6 +194,14 @@ fn hide_zero(sym: Symbol) -> Symbol {
     // An image ignores the colours, so it gives way to a circle they hide.
     let marker = if matches!(sym.marker, crate::Marker::Picture(_)) { crate::Marker::Circle } else { sym.marker };
     Symbol { fill: Rgba([0, 0, 0, 0]), stroke: Rgba([0, 0, 0, 0]), stroke_width: 0.0, marker, ..sym }
+}
+
+/// A line drawn 0 wide has no ink, even in render paths that draw it a pixel wide.
+fn no_width(sym: Symbol) -> Symbol {
+    if sym.stroke_width != 0.0 {
+        return sym;
+    }
+    Symbol { stroke: Rgba([0, 0, 0, 0]), ..sym }
 }
 
 /// Scales point marks and their offsets together, for both map drawing and size legends.
@@ -313,6 +363,8 @@ pub struct Styler<'a> {
     classer: Option<crate::Classer>,
     /// Its size mapping where it applies ([`SizeBy::applies_to`]), with its field's index.
     sized: Option<(usize, &'a SizeBy)>,
+    /// The size mapping sets line widths ([`SizeBy::sets_widths`]), not marker sizes.
+    widths: bool,
 }
 
 impl<'a> Styler<'a> {
@@ -325,7 +377,8 @@ impl<'a> Styler<'a> {
         let classer = (!layer.graphics && layer.renderer.expression().is_some()).then(|| layer.renderer.classer_with(&layer.dataset, env));
         let sized =
             layer.size_by.as_ref().filter(|_| SizeBy::applies_to(layer)).and_then(|s| Some((layer.dataset.field_index(&s.field)?, s)));
-        Styler { layer, by, classer, sized }
+        let widths = SizeBy::sets_widths(layer);
+        Styler { layer, by, classer, sized, widths }
     }
 
     /// Whether no expression or size mapping applies: every row draws as the layer's own methods
@@ -366,15 +419,24 @@ impl<'a> Styler<'a> {
             .map(|s| s.clamp(0.0, MAX_SIZE))
     }
 
-    /// The class's symbol sized by the size mapping, then with the expressions' values.
+    /// The class's symbol sized by the size mapping (a line's width on a line layer), then with
+    /// the expressions' values.
     fn apply(&self, row: usize, mut sym: Symbol) -> Symbol {
         if let Some(size) = self.mapped_size(row) {
-            sym.size = size;
+            if self.widths {
+                sym.stroke_width = size.min(MAX_WIDTH);
+            } else {
+                sym.size = size;
+            }
         }
         let sym = match &self.by {
             Some(b) => b.apply(&self.layer.dataset, row, sym),
             None => sym,
         };
+        // A line the mapping draws 0 wide (or an expression after it) draws nothing.
+        if self.widths {
+            return if self.sized.is_some() { no_width(sym) } else { sym };
+        }
         // A size mapping's or Proportional Symbols' size of 0 draws nothing.
         if self.sized.is_some() || matches!(self.layer.renderer, crate::Renderer::Proportional { .. }) { hide_zero(sym) } else { sym }
     }
@@ -410,11 +472,11 @@ impl<'a> Styler<'a> {
         }
         // The expression's size, else the size mapping's, else Proportional Symbols'.
         let by = self.by.as_ref().filter(|b| b.points).and_then(|b| b.number(&b.size, &self.layer.dataset, row));
-        let Some(size) =
-            by.map(|v| (v as f32).clamp(0.0, MAX_SIZE)).or_else(|| self.mapped_size(row)).or_else(|| self.proportional_size(row))
-        else {
+        // A line layer's mapping sets widths, which leave the marks as they are.
+        let mapped = if self.widths { None } else { self.mapped_size(row) };
+        let Some(size) = by.map(|v| (v as f32).clamp(0.0, MAX_SIZE)).or(mapped).or_else(|| self.proportional_size(row)) else {
             // A row the mapping leaves at its class's size: a class of size 0 is hidden, marks too.
-            if self.sized.is_some() && self.base_symbol(row).size == 0.0 {
+            if self.sized.is_some() && !self.widths && self.base_symbol(row).size == 0.0 {
                 return Cow::Owned(Vec::new());
             }
             return Cow::Borrowed(strokes);
@@ -820,5 +882,48 @@ mod tests {
         for value in [-1e308, 0.0, 1e308] {
             assert_eq!(scaled_size(value, -1e308, 1e308, 2.0, 22.0, SizeScaling::Radius), 12.0);
         }
+    }
+
+    /// A line layer's widths by a field (#3684): each line keeps its colour at the width its value
+    /// gives; a value past an end takes the end's width, a null one the symbol's own; a width of 0
+    /// draws nothing; the marks of a point layer's mapping are left alone; a polygon layer's
+    /// mapping draws nothing.
+    #[test]
+    fn a_width_mapping_widens_lines_and_keeps_their_colours() {
+        let mut l = Layer::new(1, Dataset::new("r", GeometryType::Polyline, vec![Field::new("order", FieldType::Integer)]));
+        let line = || Some(Geometry::Line(vec![vec![Coord::new(0.0, 0.0), Coord::new(1.0, 1.0)]]));
+        for v in [Value::Int(1), Value::Int(3), Value::Int(9), Value::Null, Value::Int(0)] {
+            l.dataset.push(line(), vec![v]);
+        }
+        let base = l.symbol(0);
+        let by = SizeBy { field: "order".into(), min: 1.0, max: 5.0, min_size: 0.5, max_size: 4.5, scaling: SizeScaling::Radius };
+        l.size_by = Some(by.clone());
+        assert!(SizeBy::applies_to(&l) && SizeBy::sets_widths(&l));
+        let st = l.styler(None);
+        assert!(!st.is_plain());
+        let widths: Vec<_> = (0..4).map(|row| st.symbol(row).stroke_width).collect();
+        assert_eq!(widths, [0.5, 2.5, 4.5, base.stroke_width]);
+        // Only the width: the colour and the marker size stay the symbol's.
+        assert_eq!((st.symbol(1).stroke, st.symbol(1).size), (base.stroke, base.size));
+        // Its stacked strokes aren't scaled as a point's marks are.
+        let strokes = [LineStroke { width: Some(3.0), ..Default::default() }];
+        assert_eq!(st.marks(2, &strokes).as_ref(), &strokes);
+        // A width of 0 draws nothing, nor the line's colour.
+        l.size_by = Some(SizeBy { min_size: 0.0, ..by.clone() });
+        let gone = l.styler(None).symbol(4);
+        assert_eq!((gone.stroke_width, gone.stroke.a()), (0.0, 0));
+        // The legend rows: the widths, in the symbol's colour or the other values' grey.
+        let rows = by.width_legend(base, &strokes, false);
+        let shown: Vec<_> = rows.iter().map(|e| (e.label.as_str(), e.symbol.stroke_width, e.symbol.stroke)).collect();
+        assert_eq!(shown, [("order 1", 0.5, base.stroke), ("order 3", 2.5, base.stroke), ("order 5", 4.5, base.stroke)]);
+        assert!(rows.iter().all(|e| e.sized && e.strokes == strokes));
+        assert!(by.width_legend(base, &[], true).iter().all(|e| e.symbol.stroke == crate::symbology::OTHER_FILL));
+        // At most MAX_WIDTH wide, whatever a crafted file holds.
+        l.size_by = Some(SizeBy { max_size: MAX_SIZE, ..by.clone() });
+        assert_eq!(l.styler(None).symbol(2).stroke_width, MAX_WIDTH);
+        // A polygon layer's mapping draws nothing.
+        let mut p = Layer::new(2, Dataset::new("p", GeometryType::Polygon, vec![Field::new("order", FieldType::Integer)]));
+        p.size_by = Some(by);
+        assert!(!SizeBy::applies_to(&p) && p.styler(None).is_plain());
     }
 }

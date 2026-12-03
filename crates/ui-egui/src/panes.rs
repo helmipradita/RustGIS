@@ -5051,6 +5051,11 @@ fn symbology(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
             size_by_rows(app, ui, &l);
         }
     }
+    // A line layer's widths by a field (#3684), as a stream network by its order.
+    if g == GeometryType::Polyline && rustgis_engine::map::symbol_by::SizeBy::applies_to(&l) {
+        ui.add_space(8.0);
+        size_by_rows(app, ui, &l);
+    }
     if matches!(g, GeometryType::Polyline | GeometryType::Point) && !l.graphics {
         ui.add_space(8.0);
         line_strokes_editor(app, ui, &l, t);
@@ -6678,10 +6683,12 @@ fn marker_rotation_row(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::ma
 }
 
 /// The field a classified point layer's markers are sized by (`layer.sizeBy`), beside its classes'
-/// colours: none, or one of its number fields, with the values and sizes at the two ends and how
-/// the size grows between them.
+/// colours, or a line layer's lines are widened by: none, or one of its number fields, with the
+/// values and sizes (widths) at the two ends and how the size grows between them.
 fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Layer) {
-    use rustgis_engine::map::symbol_by::{MAX_SIZE, SizeBy, SizeScaling};
+    use rustgis_engine::map::symbol_by::{MAX_SIZE, MAX_WIDTH, SizeBy, SizeScaling};
+    let lines = SizeBy::sets_widths(l);
+    let (most, small, large) = if lines { (MAX_WIDTH, 0.5, 6.0) } else { (MAX_SIZE, 4.0, 24.0) };
     let cur = l.size_by.as_ref();
     let pending_id = egui::Id::unique(("size_by_pending", l.instance_id()));
     let mut pending = ui.data_mut(|d| d.get_temp::<(Option<SizeBy>, SizeBy)>(pending_id));
@@ -6690,7 +6697,7 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
         pending = None;
     }
     ui.horizontal(|ui| {
-        let input_label = ui.label(tl!("Size by"));
+        let input_label = ui.label(if lines { tl!("Width by") } else { tl!("Size by") });
         let selected = pending.as_ref().map(|(_, by)| by.clone()).or_else(|| cur.cloned());
         let shown = selected.as_ref().map_or_else(|| tl!("None").to_string(), |s| s.field.clone());
         egui::ComboBox::from_id_salt(("size_by", l.id))
@@ -6714,9 +6721,9 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
                                     field: f.name.clone(),
                                     min: 0.0,
                                     max: 100.0,
-                                    min_size: cur.map_or(4.0, |by| by.min_size),
-                                    max_size: cur.map_or(24.0, |by| by.max_size),
-                                    scaling: cur.map_or(SizeScaling::Area, |by| by.scaling),
+                                    min_size: cur.map_or(small, |by| by.min_size),
+                                    max_size: cur.map_or(large, |by| by.max_size),
+                                    scaling: cur.map_or(if lines { SizeScaling::Radius } else { SizeScaling::Area }, |by| by.scaling),
                                 },
                             ))
                         };
@@ -6724,7 +6731,11 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
                 }
             })
             .response
-            .on_hover_text(tl!("Size each point by a number field, keeping its class's colours"))
+            .on_hover_text(if lines {
+                tl!("Widen each line by a number field, such as a stream's order, keeping its colours")
+            } else {
+                tl!("Size each point by a number field, keeping its class's colours")
+            })
             .labelled_by(input_label.id);
     });
     let is_pending = pending.is_some();
@@ -6752,14 +6763,26 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
         set(app, &resp, json!({"max": by.max}));
     });
     ui.horizontal(|ui| {
-        let input_label = ui.label(tl!("Sizes"));
+        let input_label = ui.label(if lines { tl!("Widths") } else { tl!("Sizes") });
         let resp = ui
-            .add(egui::DragValue::new(&mut by.min_size).update_while_editing(false).range(0.0..=MAX_SIZE).suffix(" pt"))
+            .add(
+                egui::DragValue::new(&mut by.min_size)
+                    .update_while_editing(false)
+                    .range(0.0..=most)
+                    .speed(if lines { 0.1 } else { 1.0 })
+                    .suffix(" pt"),
+            )
             .labelled_by(input_label.id);
         set(app, &resp, json!({"minSize": by.min_size}));
         ui.label(tl!("to"));
         let resp = ui
-            .add(egui::DragValue::new(&mut by.max_size).update_while_editing(false).range(0.0..=MAX_SIZE).suffix(" pt"))
+            .add(
+                egui::DragValue::new(&mut by.max_size)
+                    .update_while_editing(false)
+                    .range(0.0..=most)
+                    .speed(if lines { 0.1 } else { 1.0 })
+                    .suffix(" pt"),
+            )
             .labelled_by(input_label.id);
         set(app, &resp, json!({"maxSize": by.max_size}));
     });
@@ -6767,6 +6790,7 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
         let input_label = ui.label(tl!("Scaling"));
         let name = |k: SizeScaling| match k {
             SizeScaling::Area => tl!("By area"),
+            SizeScaling::Radius if lines => tl!("In a straight line"),
             SizeScaling::Radius => tl!("By radius"),
         };
         egui::ComboBox::from_id_salt(("size_by_scaling", l.id))
@@ -6783,7 +6807,11 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
                 }
             })
             .response
-            .on_hover_text(tl!("By area: a value twice another draws a marker of about twice the area. By radius: twice the size."))
+            .on_hover_text(if lines {
+                tl!("In a straight line: a value twice as far along the range draws a line twice as much wider. By area: the width grows with the square root.")
+            } else {
+                tl!("By area: a value twice another draws a marker of about twice the area. By radius: twice the size.")
+            })
             .labelled_by(input_label.id);
     });
     let mut keep_pending = is_pending;

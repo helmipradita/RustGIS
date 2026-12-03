@@ -3635,7 +3635,7 @@ fn a_classified_point_layer_is_sized_by_a_field() {
         (json!({"layer": "Cities", "field": "pop_max", "min": 5, "max": 5}), "must be above min"),
         (json!({"layer": "Cities", "field": "pop_max", "maxSize": 1e4}), "maxSize is from 0"),
         (json!({"layer": "Cities", "field": "pop_max", "scaling": "cube"}), "scaling is"),
-        (json!({"layer": "Rivers", "field": "pop_max"}), "point layers"),
+        (json!({"layer": "Countries", "field": "pop_max"}), "point and line layers"),
     ] {
         let err = s.run("layer.sizeBy", &bad).unwrap_err();
         assert!(err.contains(says), "{bad}: {err}");
@@ -3674,6 +3674,107 @@ fn a_classified_point_layer_is_sized_by_a_field() {
     assert_eq!((by.field.as_str(), by.min, by.max, by.max_size), ("mag", 2.5, 7.5, 36.0));
     let invalid = include_str!("../../../schema/fixtures/size_by.rgis").replace("\"radius\"", "\"unknown-scaling\"");
     assert!(Project::from_json(&invalid).is_err(), "unreadable mapping must not be silently discarded");
+}
+
+/// `layer.sizeBy` widens a line layer's lines by a field (#3684), as a stream network by its
+/// order: under a single symbol too, 0.5 to 6 points in a straight line by default, at most 100
+/// wide; its legend rows show the widths; a web style draws them; and a saved project requires a
+/// reader that keeps them.
+#[test]
+fn a_line_layer_is_widened_by_a_field() {
+    use rustgis_data::Value as V;
+    let mut s = world();
+    s.run("edit.addField", &json!({"layer": "Rivers", "name": "order", "type": "integer"})).unwrap();
+    let id = s.map().layer_by_name("Rivers").unwrap().id;
+    {
+        let l = s.map_mut().layer_mut(id).unwrap();
+        let fi = l.dataset.field_index("order").unwrap();
+        assert!(l.dataset.features.len() > 5, "rivers enough for five orders");
+        for (i, f) in l.dataset.features.iter_mut().enumerate() {
+            // The first without an order, which keeps the symbol's width.
+            f.attrs[fi] = if i == 0 { V::Null } else { V::Int(((i - 1) % 5 + 1) as i64) };
+        }
+    }
+    let r = s.run("layer.sizeBy", &json!({"layer": "Rivers", "field": "order"})).unwrap();
+    assert_eq!(r, json!({"field": "order", "min": 1.0, "max": 5.0, "minSize": 0.5, "maxSize": 6.0, "scaling": "radius"}));
+    let width_of = |s: &Session, order: i64| {
+        let l = s.map().layer(id).unwrap();
+        let fi = l.dataset.field_index("order").unwrap();
+        let row = l.dataset.features.iter().position(|f| f.attrs[fi] == V::Int(order)).unwrap();
+        l.styler(None).symbol(row).stroke_width
+    };
+    assert_eq!((width_of(&s, 1), width_of(&s, 3), width_of(&s, 5)), (0.5, 3.25, 6.0));
+    let l = s.map().layer(id).unwrap();
+    assert_eq!(l.styler(None).symbol(0).stroke_width, l.renderer.base_symbol().stroke_width, "no order: the symbol's width");
+    // The legend shows the widths in place of the single symbol's row, in its colour.
+    let rows = l.with_size_legend(l.renderer.legend());
+    let shown: Vec<_> = rows.iter().map(|e| (e.label.as_str(), e.symbol.stroke_width)).collect();
+    assert_eq!(shown, [("order 1", 0.5), ("order 3", 3.25), ("order 5", 6.0)]);
+    assert!(rows.iter().all(|e| e.sized && e.symbol.stroke == l.renderer.base_symbol().stroke));
+    // Coloured by the same field, each line keeps its class's colour at its width, and the
+    // width rows follow the classes in grey.
+    s.run("layer.symbology", &json!({"layer": "Rivers", "type": "graduated", "field": "order", "classes": 3})).unwrap();
+    assert_eq!(width_of(&s, 5), 6.0);
+    let l = s.map().layer(id).unwrap();
+    let classes = l.renderer.legend().len();
+    let rows = l.with_size_legend(l.renderer.legend());
+    assert_eq!(rows.len(), classes + 3);
+    assert!(rows.iter().skip(classes).all(|e| e.sized && e.symbol.stroke == rustgis_map::symbology::OTHER_FILL));
+    // A Width expression wins, and the legend shows no widths the map doesn't draw.
+    s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": "2"})).unwrap();
+    assert_eq!(width_of(&s, 5), 2.0);
+    let l = s.map().layer(id).unwrap();
+    assert_eq!(l.with_size_legend(l.renderer.legend()).len(), classes);
+    s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": null})).unwrap();
+    let depth = s.undo_depth();
+    for (bad, says) in [
+        (json!({"layer": "Rivers", "field": "order", "maxSize": 150}), "maxSize is from 0 to 100"),
+        (json!({"layer": "Rivers", "field": "nowhere"}), "no field named"),
+        (json!({"layer": "Countries", "field": "pop_est"}), "point and line layers"),
+    ] {
+        let err = s.run("layer.sizeBy", &bad).unwrap_err();
+        assert!(err.contains(says), "{bad}: {err}");
+    }
+    assert_eq!(s.undo_depth(), depth);
+    // A web style draws the widths between the two values.
+    let dir = std::env::temp_dir().join(format!("rustgis-line-width-style-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rivers.json").display().to_string();
+    let mark = s.notice_mark();
+    s.run("share.webStyle", &json!({"layer": "Rivers", "path": path})).unwrap();
+    assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("widths by order")), "drawn as on the map: nothing to say");
+    let style: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let line = style["layers"].as_array().unwrap().iter().find(|l| l["type"] == "line").unwrap();
+    assert_eq!(line["paint"]["line-width"][2], json!(["interpolate", ["linear"], ["to-number", ["get", "order"]], 1.0, 0.5, 5.0, 6.0]));
+    // Grown by area on the map, the style's straight line is said.
+    s.run("layer.sizeBy", &json!({"layer": "Rivers", "scaling": "area"})).unwrap();
+    let mark = s.notice_mark();
+    s.run("share.webStyle", &json!({"layer": "Rivers", "path": path})).unwrap();
+    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("widths by order grow by area")));
+    std::fs::remove_dir_all(&dir).ok();
+    // A saved project requires a reader that keeps line widths, besides sizes.
+    let (text, _) = s.project.saved_text(None).unwrap();
+    let saved: Value = serde_json::from_str(&text).unwrap();
+    let requires = saved["requires"].as_array().unwrap();
+    assert!(requires.contains(&json!(crate::project::LINE_WIDTH_BY_CAPABILITY)), "{requires:?}");
+    assert!(requires.contains(&json!(crate::project::SIZE_BY_CAPABILITY)), "{requires:?}");
+    let back = Project::from_json(&text).unwrap();
+    let kept = back.maps.iter().flat_map(|m| &m.layers).find(|l| l.name == "Rivers").and_then(|l| l.size_by.clone());
+    assert_eq!(kept, s.map().layer(id).unwrap().size_by);
+    // Removed, the requirement goes; undone like any style.
+    s.run("layer.sizeBy", &json!({"layer": "Rivers", "field": null})).unwrap();
+    assert!(s.map().layer(id).unwrap().size_by.is_none());
+    let (text, _) = s.project.saved_text(None).unwrap();
+    assert!(!text.contains(crate::project::LINE_WIDTH_BY_CAPABILITY));
+    s.run("edit.undo", &Value::Null).unwrap();
+    assert!(s.map().layer(id).unwrap().size_by.is_some());
+    // The schema fixture reads back and saves with its requirement.
+    let fixture = Project::from_json(include_str!("../../../schema/fixtures/line_width_by.rgis")).unwrap();
+    let by = fixture.maps[0].layers[0].size_by.clone().unwrap();
+    assert_eq!((by.field.as_str(), by.min_size, by.max_size), ("strahler", 0.5, 5.0));
+    let (text, _) = Session::new(fixture).project.saved_text(None).unwrap();
+    let saved: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(saved["requires"], json!([crate::project::SIZE_BY_CAPABILITY, crate::project::LINE_WIDTH_BY_CAPABILITY]));
 }
 
 /// Desktop range detection lands a worker result without scanning on the window thread, and
