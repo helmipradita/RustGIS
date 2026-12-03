@@ -1956,9 +1956,10 @@ fn has_dbf_encoding(layer: &Layer) -> bool {
     layer.dataset.dbf_encoding.is_some() || layer.source.as_ref().is_some_and(|s| s.dbf_encoding.is_some())
 }
 
-/// Whether a line layer's widths come from a field (#3684), which an older reader would keep unused.
+/// Whether a line layer's widths come from a field (#3684), which an older reader would keep
+/// unused. A mapping kept unused here too (a layer of graphics) draws alike in both.
 fn sizes_lines(layer: &Layer) -> bool {
-    layer.size_by.is_some() && rustgis_map::symbol_by::SizeBy::sets_widths(layer)
+    layer.size_by.is_some() && rustgis_map::symbol_by::SizeBy::applies_to(layer) && rustgis_map::symbol_by::SizeBy::sets_widths(layer)
 }
 
 /// The capabilities a layer needs, in [`map_capabilities`]'s order.

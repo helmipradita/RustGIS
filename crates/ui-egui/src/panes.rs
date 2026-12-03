@@ -6812,7 +6812,7 @@ fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Laye
             })
             .response
             .on_hover_text(if lines {
-                tl!("In a straight line: a value twice as far along the range draws a line twice as much wider. By area: the width grows with the square root.")
+                tl!("In a straight line: the width grows evenly from the smallest value to the largest. By area: the width grows with the square root of the value's place in the range.")
             } else {
                 tl!("By area: a value twice another draws a marker of about twice the area. By radius: twice the size.")
             })

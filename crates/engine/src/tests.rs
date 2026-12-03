@@ -3750,7 +3750,12 @@ fn a_line_layer_is_widened_by_a_field() {
     s.run("layer.sizeBy", &json!({"layer": "Rivers", "scaling": "area"})).unwrap();
     let mark = s.notice_mark();
     s.run("share.webStyle", &json!({"layer": "Rivers", "path": path})).unwrap();
-    assert!(s.notices_since(mark).iter().any(|n| n.text.contains("widths by order grow by area")));
+    assert!(
+        s.notices_since(mark)
+            .iter()
+            .any(|n| n.text.contains("widths by order grow by area") && n.loss() == Some(rustgis_data::loss::LossCode::ApproximatedStyle)),
+        "an approximation, with its loss code"
+    );
     std::fs::remove_dir_all(&dir).ok();
     // A saved project requires a reader that keeps line widths, besides sizes.
     let (text, _) = s.project.saved_text(None).unwrap();

@@ -435,10 +435,22 @@ impl<'a> Styler<'a> {
         };
         // A line the mapping draws 0 wide (or an expression after it) draws nothing.
         if self.widths {
-            return if self.sized.is_some() { no_width(sym) } else { sym };
+            return if self.unwidened(row, &sym) { no_width(sym) } else { sym };
         }
         // A size mapping's or Proportional Symbols' size of 0 draws nothing.
         if self.sized.is_some() || matches!(self.layer.renderer, crate::Renderer::Proportional { .. }) { hide_zero(sym) } else { sym }
+    }
+
+    /// Whether the row is a line its width mapping draws 0 wide (`sym` as [`Styler::apply`] gives
+    /// it): nothing of it is drawn, its stacked strokes of their own width neither. A row the
+    /// mapping leaves at its symbol's width (no number) draws as the symbol does.
+    fn unwidened(&self, row: usize, sym: &Symbol) -> bool {
+        self.widths && sym.stroke_width == 0.0 && self.mapped_size(row).is_some()
+    }
+
+    /// A line's stacked strokes, none where its mapping draws it 0 wide.
+    fn strokes_for(&self, row: usize, sym: &Symbol, strokes: &'a [LineStroke]) -> &'a [LineStroke] {
+        if self.unwidened(row, sym) { &[] } else { strokes }
     }
 
     pub fn symbol(&self, row: usize) -> Symbol {
@@ -453,12 +465,14 @@ impl<'a> Styler<'a> {
             }
             None => self.layer.style(row),
         };
-        (self.apply(row, sym), strokes)
+        let sym = self.apply(row, sym);
+        (sym, self.strokes_for(row, &sym, strokes))
     }
 
     pub fn style_and_fills(&self, row: usize) -> (Symbol, &'a [LineStroke], &'a [FillLayer]) {
         let (sym, strokes, fills) = self.base(row);
-        (self.apply(row, sym), strokes, fills)
+        let sym = self.apply(row, sym);
+        (sym, self.strokes_for(row, &sym, strokes), fills)
     }
 
     /// A point's marks (`strokes`, as [`Styler::style`] gives them) scaled with the size its
@@ -912,6 +926,12 @@ mod tests {
         l.size_by = Some(SizeBy { min_size: 0.0, ..by.clone() });
         let gone = l.styler(None).symbol(4);
         assert_eq!((gone.stroke_width, gone.stroke.a()), (0.0, 0));
+        // Its stacked strokes of their own width neither; a line without a number keeps them.
+        l.line_strokes = strokes.to_vec();
+        let st = l.styler(None);
+        assert!(st.style(4).1.is_empty() && st.style_and_fills(4).1.is_empty());
+        assert_eq!((st.style(3).1, st.style(1).1), (&strokes[..], &strokes[..]));
+        l.line_strokes.clear();
         // The legend rows: the widths, in the symbol's colour or the other values' grey.
         let rows = by.width_legend(base, &strokes, false);
         let shown: Vec<_> = rows.iter().map(|e| (e.label.as_str(), e.symbol.stroke_width, e.symbol.stroke)).collect();

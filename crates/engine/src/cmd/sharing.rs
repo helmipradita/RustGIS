@@ -891,21 +891,28 @@ pub(crate) fn note_label_classes(s: &mut Session, kind: &str, p: &Value) {
         s.notify(text, false);
     }
     // A size mapping has no MapLibre equivalent written for it: its points keep their classes'
-    // sizes. A line layer's widths are written where they grow in a straight line (#3684).
+    // sizes. A line layer's widths are written growing in a straight line (#3684): grown by area
+    // on the map, that is an approximation.
+    let mut widths = None;
     let sized = s.layer_id(p).ok().and_then(|id| s.map().layer(id)).and_then(|l| {
         let by = l.size_by.as_ref().filter(|_| rustgis_map::symbol_by::SizeBy::applies_to(l))?;
         if !rustgis_map::symbol_by::SizeBy::sets_widths(l) {
             return Some(format!("{}'s style draws its points at their classes' sizes: their sizes by {} aren't in it.", l.name, by.field));
         }
-        (by.scaling != rustgis_map::symbol_by::SizeScaling::Radius).then(|| {
-            format!(
+        // Only where the style draws them: a field the layer lacks draws no widths in either.
+        if by.scaling != rustgis_map::symbol_by::SizeScaling::Radius && by.max > by.min && l.dataset.field_index(&by.field).is_some() {
+            widths = Some(format!(
                 "{}'s style draws its lines growing in a straight line from {} to {} points: their widths by {} grow by area on the map.",
                 l.name, by.min_size, by.max_size, by.field
-            )
-        })
+            ));
+        }
+        None
     });
     if let Some(text) = sized {
         s.notify(text, false);
+    }
+    if let Some(text) = widths {
+        s.notify_loss(rustgis_data::loss::LossCode::ApproximatedStyle, text.into());
     }
     let Some(l) = s.layer_id(p).ok().and_then(|id| s.map().layer(id)).filter(|l| l.labels.enabled) else { return };
     let n = l.labels.classes.len().min(MAX_LABEL_CLASSES);
