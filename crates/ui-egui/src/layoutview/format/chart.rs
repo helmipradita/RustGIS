@@ -107,8 +107,10 @@ pub(super) fn chart_rows(
     let input_label = ui.label(tl!("Form"));
     let items: Vec<_> = ChartForm::ALL
         .into_iter()
-        .filter(|f| *f == *form || chart_form_refusal(*f, group.as_deref(), *statistic).is_none())
-        .map(|f| (tl!(f.label()).to_string(), f == drawn, json!(f.code())))
+        .filter(|f| chart_form_refusal(*f, group.as_deref(), *statistic).is_none())
+        // A stored form it can't take (from a file) is drawn as bars: Bars isn't marked, so picking
+        // it stores what it draws.
+        .map(|f| (tl!(f.label()).to_string(), f == drawn && f == *form, json!(f.code())))
         .collect();
     if let Some(v) = choice(ui, ("chart_form", id), input_label.id, tl!(drawn.label()), &items) {
         update(app, json!({"form": v}));
