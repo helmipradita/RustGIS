@@ -312,10 +312,15 @@ pub(in crate::cmd::layout) fn stack_or_refuse(p: &Value, o: &mut ChartOptions) -
 
 /// A form a chart of `o` can't be drawn in ([`rustgis_map::layout::chart_form_refusal`], #2860):
 /// refused when `p` gives it, drawn as bars again when it is kept from before and `p` changes what
-/// it needs (a mean, least or greatest of grouped bars), which is returned to be said.
-pub(in crate::cmd::layout) fn form_or_refuse(p: &Value, o: &mut ChartOptions) -> Result<Option<String>, String> {
+/// it needs (a mean, least or greatest of grouped bars), which is returned to be said. One kept
+/// from before that it already couldn't take (`drawn`: false, from a hand-edited file) is left as
+/// stored, drawn as bars as before: its chart's notices say so.
+pub(in crate::cmd::layout) fn form_or_refuse(p: &Value, o: &mut ChartOptions, drawn: bool) -> Result<Option<String>, String> {
     let Some(why) = rustgis_map::layout::chart_form_refusal(o.form, o.group.as_deref(), o.statistic) else { return Ok(None) };
     let form = o.form.code();
+    if !gives(p, "form") && !drawn {
+        return Ok(None);
+    }
     if gives(p, "form") {
         return Err(format!(
             "the chart can't be drawn as a {form}: {why} (it takes a bar per feature, or grouped bars summing or counting)"
@@ -446,10 +451,12 @@ pub(in crate::cmd::layout) fn chart_update(
         bar_outline: *bar_outline,
         form: *form,
     };
+    // Whether its stored form is drawn now: one that isn't (a hand-edited file) is left as it is.
+    let drawn = rustgis_map::layout::chart_form_refusal(*form, group.as_deref(), *statistic).is_none();
     // Told only how to draw, it reads nothing of its layer, which may be gone.
     if checked.is_none() && !gives_chart_data(p) {
         let mut o = chart_look_options(p, look)?;
-        let said = form_or_refuse(p, &mut o)?.into_iter().collect();
+        let said = form_or_refuse(p, &mut o, drawn)?.into_iter().collect();
         return Ok(Some((o, None, said)));
     }
     let stored = field.as_str();
@@ -477,7 +484,7 @@ pub(in crate::cmd::layout) fn chart_update(
     };
     let mut o = chart_options(p, base, ds)?;
     said.extend(stack_or_refuse(p, &mut o)?);
-    said.extend(form_or_refuse(p, &mut o)?);
+    said.extend(form_or_refuse(p, &mut o, drawn)?);
     let f = ds.field_index(field).and_then(|i| ds.fields.get(i)).ok_or_else(|| format!("no field '{field}' in {layer}"))?;
     if gives(p, "field") || chart_takes(f, &o) {
         chart_measures(f, &o)?;
@@ -529,8 +536,19 @@ fn say_chart(s: &mut Session, li: usize, id: u32, crowded_only: bool) {
         let Some(data) = m.layer_by_name(layer).and_then(|fl| e.kind.chart_data_of(fl, &env)) else { return };
         chart_notices(e, &data, crowded_only)
     };
-    for w in said {
-        s.warn(w);
+    for note in said {
+        say_chart_note(s, note);
+    }
+}
+
+/// A chart's notice, and the code of the loss it says, if it says one (#2860).
+pub(in crate::cmd) type ChartNote = (String, Option<rustgis_data::loss::LossCode>);
+
+/// Says a chart's notice: a loss with its code, so `--strict`, Python and MCP see it, else a warning.
+pub(in crate::cmd) fn say_chart_note(s: &mut Session, (text, code): ChartNote) {
+    match code {
+        Some(code) => s.notify_loss(code, text.into()),
+        None => s.warn(text),
     }
 }
 
@@ -540,12 +558,29 @@ pub(in crate::cmd::layout) fn chart_notices(
     e: &rustgis_map::layout::Element,
     data: &rustgis_map::layout::ChartData,
     crowded_only: bool,
-) -> Vec<String> {
+) -> Vec<ChartNote> {
+    use rustgis_data::loss::LossCode;
     use rustgis_render::layout::Crowded;
     let ElementKind::Chart { layer, field, .. } = &e.kind else { return Vec::new() };
-    let mut said = if crowded_only { Vec::new() } else { chart_losses(&e.kind, data, layer, field) };
+    let mut said: Vec<ChartNote> =
+        if crowded_only { Vec::new() } else { chart_losses(&e.kind, data, layer, field).into_iter().map(|t| (t, None)).collect() };
+    let kind = &e.kind;
+    // Drawn as parts of a whole (#2860), a bar of zero or below has no shape.
+    let form = kind.chart_form().unwrap_or_default();
+    let no_area = if form.is_whole() { data.without_area() } else { 0 };
+    if no_area > 0 && !crowded_only {
+        let (plural, its, gets, is) = if no_area == 1 { ("", "its", "gets", "is") } else { ("s", "their", "get", "are") };
+        said.push((
+            format!(
+                "{no_area} bar{plural} of the chart {gets} no {}: {its} value{plural} {is} zero or below, with no area",
+                form_shape(form)
+            ),
+            Some(LossCode::DroppedChartShape),
+        ));
+    }
     if let Some(why) = rustgis_render::layout::chart_crowded(data, &e.kind.chart_look().unwrap_or_default(), e.w, e.h) {
-        said.push(match why {
+        let code = matches!(why, Crowded::Unnamed(_)).then_some(LossCode::DroppedChartShape);
+        let text = match why {
             Crowded::Head => {
                 "the chart's title and key leave its bars no room: it draws as a placeholder until its box is taller".to_string()
             }
@@ -569,7 +604,8 @@ pub(in crate::cmd::layout) fn chart_notices(
                     if n == 1 { ("1 box".to_string(), "has", "it keeps its") } else { (format!("{n} boxes"), "have", "they keep their") };
                 format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger")
             }
-        });
+        };
+        said.push((text, code));
     }
     said
 }
@@ -635,16 +671,6 @@ pub(in crate::cmd::layout) fn chart_losses(
         && let Some(why) = rustgis_map::layout::chart_form_refusal(*stored, group.as_deref(), *statistic)
     {
         said.push(format!("the chart is drawn as bars, not as a {}: {why}", stored.code()));
-    }
-    // Drawn as parts of a whole (#2860), a bar of zero or below has no shape.
-    let form = kind.chart_form().unwrap_or_default();
-    let no_area = if form.is_whole() { data.without_area() } else { 0 };
-    if no_area > 0 {
-        let (plural, its, gets, is) = if no_area == 1 { ("", "its", "gets", "is") } else { ("s", "their", "get", "are") };
-        said.push(format!(
-            "{no_area} bar{plural} of the chart {gets} no {}: {its} value{plural} {is} zero or below, with no area",
-            form_shape(form)
-        ));
     }
     if let Some(max) = kind.chart_look().filter(|l| l.form == ChartForm::Bars).and_then(|l| l.max) {
         // How far each bar reaches above zero, its stretches above it added up when stacked.

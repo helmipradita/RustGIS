@@ -31,6 +31,7 @@ mod elements;
 pub use elements::add_element_reads_frame;
 pub(crate) use elements::*;
 mod export;
+pub(in crate::cmd) use chart::say_chart_note;
 pub(in crate::cmd) use export::chart_notice_lines_in;
 pub use export::*;
 mod files;

@@ -666,7 +666,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 return Err(said);
             }
             // So is its form; the keys it doesn't read are kept, and said.
-            if let Some(said) = form_or_refuse(p, &mut o)? {
+            if let Some(said) = form_or_refuse(p, &mut o, true)? {
                 return Err(said);
             }
             unread = unread_by_form(p, &o);

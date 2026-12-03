@@ -396,3 +396,52 @@ fn a_stored_treemap_drawn_as_bars_says_so() {
     let note = "the chart is drawn as bars, not as a treemap: its shapes add up to the whole, which a mean, least or greatest of each group's features doesn't";
     assert!(all.iter().any(|t| t == &of(&s, id, note)), "{all:?}");
 }
+
+/// A treemap's losses carry their code (#2860), so `--strict`, Python and MCP see them: the bars
+/// with no box and the boxes with no room for their name, when added and when exported. Its other
+/// notices, and a clean chart's, carry none; an edit that doesn't touch the form of a stored
+/// treemap it can't draw leaves it stored, without saying it is drawn as bars "again".
+#[test]
+fn a_treemaps_losses_carry_their_code() {
+    use rustgis_data::loss::LossCode;
+    use rustgis_map::layout::{ChartForm, ElementKind};
+    let coded = |s: &Session, mark: u64| -> Vec<(String, Option<LossCode>)> {
+        s.notices_since(mark).iter().map(|n| (n.text.clone(), n.loss())).collect()
+    };
+    let mut s = shops();
+    let mut ds =
+        Dataset::new("Sites", GeometryType::Point, vec![Field::new("region", FieldType::Text), Field::new("n", FieldType::Double)]);
+    for (region, n) in [("A", 5.0), ("B", 0.0), ("D", 3.0)] {
+        ds.push(Some(Geometry::Point(rustgis_data::Coord::new(0.0, 0.0))), vec![Data::Text(region.into()), Data::Float(n)]);
+    }
+    s.map_mut().add_dataset(ds);
+    let mark = s.notice_mark();
+    let p = json!({"kind": "chart", "layer": "Sites", "field": "n", "group": "region", "form": "treemap", "title": "", "w": 8, "h": 6});
+    let id = s.run("layout.addElement", &p).unwrap()["element"].as_u64().unwrap();
+    let t = coded(&s, mark);
+    assert!(t.iter().any(|(t, c)| t.contains("gets no box") && *c == Some(LossCode::DroppedChartShape)), "{t:?}");
+    assert!(t.iter().any(|(t, c)| t.contains("no room for") && *c == Some(LossCode::DroppedChartShape)), "{t:?}");
+    let mark = s.notice_mark();
+    exported(&mut s, "png");
+    let t = coded(&s, mark);
+    assert!(t.iter().filter(|(_, c)| *c == Some(LossCode::DroppedChartShape)).count() >= 2, "{t:?}");
+    // A clean treemap and bars say no coded loss.
+    let mark = s.notice_mark();
+    chart(&mut s, json!({"form": "treemap", "title": "", "w": 80, "h": 60}));
+    chart(&mut s, json!({}));
+    assert!(coded(&s, mark).iter().all(|(_, c)| c.is_none()), "{:?}", coded(&s, mark));
+    // A stored treemap it can't draw is kept by an edit that doesn't touch its form.
+    let mean = chart(&mut s, json!({"statistic": "mean"}));
+    if let Some(ElementKind::Chart { form, .. }) =
+        s.project.layouts[0].elements.iter_mut().find(|e| u64::from(e.id) == mean).map(|e| &mut e.kind)
+    {
+        *form = ChartForm::Treemap;
+    }
+    let t = said(&mut s, "layout.update", json!({"element": mean, "values": true}));
+    assert!(!t.iter().any(|t| t.contains("again")), "{t:?}");
+    let stored = s.project.layouts[0].elements.iter().find(|e| u64::from(e.id) == mean).map(|e| e.kind.clone());
+    assert!(matches!(stored, Some(ElementKind::Chart { form: ChartForm::Treemap, .. })), "{stored:?}");
+    // A treemap it could draw, turned to a mean, is drawn as bars again, and says so.
+    let t = said(&mut s, "layout.update", json!({"element": id, "statistic": "mean"}));
+    assert!(t.iter().any(|t| t.contains("drawn as bars again")), "{t:?}");
+}
