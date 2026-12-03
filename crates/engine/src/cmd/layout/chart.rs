@@ -556,11 +556,18 @@ pub(in crate::cmd::layout) fn chart_notices(
             Crowded::TreemapHead => {
                 "the chart's title leaves its boxes no room: it draws as a placeholder until its box is taller".to_string()
             }
-            Crowded::Unnamed(1) => {
-                "1 box of the chart has no room for its name: it keeps its colour, unnamed, until the chart is larger".to_string()
-            }
+            // With values, a box needs room for its value as well as its name.
             Crowded::Unnamed(n) => {
-                format!("{n} boxes of the chart have no room for their names: they keep their colour, unnamed, until the chart is larger")
+                let valued = e.kind.chart_look().is_some_and(|l| l.values);
+                let what = match (n == 1, valued) {
+                    (true, false) => "its name",
+                    (true, true) => "its name and value",
+                    (false, false) => "their names",
+                    (false, true) => "their names and values",
+                };
+                let (boxes, have, keep) =
+                    if n == 1 { ("1 box".to_string(), "has", "it keeps its") } else { (format!("{n} boxes"), "have", "they keep their") };
+                format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger")
             }
         });
     }
@@ -621,6 +628,13 @@ pub(in crate::cmd::layout) fn chart_losses(
         said.push(format!(
             "{n} value{plural} of the chart's key {keep} {its} palette colour: {its} features have several colours on the map, or show none"
         ));
+    }
+    // A form stored that it can't take (from a file: commands refuse it or turn it back) is drawn
+    // as bars, and said (#2860).
+    if let ElementKind::Chart { form: stored, group, statistic, .. } = kind
+        && let Some(why) = rustgis_map::layout::chart_form_refusal(*stored, group.as_deref(), *statistic)
+    {
+        said.push(format!("the chart is drawn as bars, not as a {}: {why}", stored.code()));
     }
     // Drawn as parts of a whole (#2860), a bar of zero or below has no shape.
     let form = kind.chart_form().unwrap_or_default();

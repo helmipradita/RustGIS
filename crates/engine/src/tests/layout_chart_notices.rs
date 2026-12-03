@@ -337,7 +337,6 @@ fn a_charts_form_is_set_refused_and_let_go() {
 /// their names, when added, resized and exported (#2860); a clean one says neither.
 #[test]
 fn a_treemap_says_what_it_leaves_out() {
-    const NO_ROOM: &str = "have no room for their names: they keep their colour, unnamed, until the chart is larger";
     let mut s = shops();
     let mark = s.notice_mark();
     let clean = chart(&mut s, json!({"form": "treemap", "title": ""}));
@@ -366,17 +365,34 @@ fn a_treemap_says_what_it_leaves_out() {
     let t = said(&mut s, "layout.update", json!({"element": sites, "w": 8, "h": 6}));
     let head = "the chart's title leaves its boxes no room: it draws as a placeholder until its box is taller";
     assert!(t.iter().any(|t| t == head), "{t:?}");
-    // Without its title, its boxes are too small for their names.
+    // Without its title, its box is too small for its name; with values, for its value too.
     let t = said(&mut s, "layout.update", json!({"element": sites, "title": ""}));
-    assert!(
-        t.iter()
-            .any(|t| t.ends_with(NO_ROOM)
-                || t.ends_with("has no room for its name: it keeps its colour, unnamed, until the chart is larger")),
-        "{t:?}"
-    );
+    let one = "1 box of the chart has no room for its name: it keeps its colour, unnamed, until the chart is larger";
+    assert!(t.iter().any(|t| t == one), "{t:?}");
     assert!(!t.iter().any(|t| t == head), "{t:?}");
+    let t = said(&mut s, "layout.update", json!({"element": sites, "values": true}));
+    assert!(t.iter().any(|t| t.contains("no room for its name and value") || t.contains("no room for their names and values")), "{t:?}");
     let all = exported(&mut s, "png");
     assert!(all.iter().any(|t| t == &of(&s, sites, NO_BOX)), "{all:?}");
     assert!(all.iter().any(|t| t.contains("no room for")), "{all:?}");
     assert!(!all.iter().any(|t| t.contains(&format!("({clean})"))), "the clean one isn't named: {all:?}");
+}
+
+/// A treemap stored where it can't be drawn as one (a hand-edited file: grouped, taking a mean) is
+/// drawn as bars, and the chart says so when exported (#2860).
+#[test]
+fn a_stored_treemap_drawn_as_bars_says_so() {
+    use rustgis_map::layout::{ChartForm, ElementKind};
+    let mut s = shops();
+    let id = chart(&mut s, json!({"statistic": "mean"}));
+    let clean = exported(&mut s, "png");
+    assert!(!clean.iter().any(|t| t.contains("drawn as bars")), "{clean:?}");
+    if let Some(ElementKind::Chart { form, .. }) =
+        s.project.layouts[0].elements.iter_mut().find(|e| u64::from(e.id) == id).map(|e| &mut e.kind)
+    {
+        *form = ChartForm::Treemap;
+    }
+    let all = exported(&mut s, "png");
+    let note = "the chart is drawn as bars, not as a treemap: its shapes add up to the whole, which a mean, least or greatest of each group's features doesn't";
+    assert!(all.iter().any(|t| t == &of(&s, id, note)), "{all:?}");
 }
