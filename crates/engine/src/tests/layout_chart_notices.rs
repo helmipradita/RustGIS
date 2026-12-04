@@ -361,10 +361,12 @@ fn a_treemap_says_what_it_leaves_out() {
     assert!(!t.iter().any(|t| t.contains("no box")), "{t:?}");
     let t = said(&mut s, "layout.update", json!({"element": sites, "form": "treemap"}));
     assert!(t.iter().any(|t| t == NO_BOX), "{t:?}");
-    // Too short for its title and a line of boxes: resized, it says so.
-    let t = said(&mut s, "layout.update", json!({"element": sites, "w": 8, "h": 6}));
+    // Too short for its title and a line of boxes: resized, it says so, as a loss with its code.
+    let mark = s.notice_mark();
+    s.run("layout.update", &json!({"element": sites, "w": 8, "h": 6})).unwrap();
     let head = "the chart's title leaves its boxes no room: it draws as a placeholder until its box is taller";
-    assert!(t.iter().any(|t| t == head), "{t:?}");
+    let t: Vec<_> = s.notices_since(mark).iter().map(|n| (n.text.clone(), n.loss())).collect();
+    assert!(t.iter().any(|(t, c)| t == head && *c == Some(rustgis_data::loss::LossCode::DroppedChartShape)), "{t:?}");
     // Without its title, its box is too small for its name; with values, for its value too.
     let t = said(&mut s, "layout.update", json!({"element": sites, "title": ""}));
     let one = "1 box of the chart has no room for its name: it keeps its colour, unnamed, until the chart is larger";

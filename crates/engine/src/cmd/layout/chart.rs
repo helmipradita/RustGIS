@@ -625,7 +625,10 @@ pub(in crate::cmd::layout) fn chart_notices(
                 return said;
             }
         };
-        said.push((text, None));
+        // A treemap drawn as its placeholder draws none of its values: a loss; bars' placeholders
+        // keep their plain warning, as before.
+        let code = matches!(why, Crowded::TreemapHead).then_some(LossCode::DroppedChartShape);
+        said.push((text, code));
     }
     said
 }
