@@ -969,7 +969,8 @@ const NO_NUMBER: f64 = f64::MIN;
 /// Whether `l` has a Width expression (`layer.symbolBy` `strokeWidth`), which the map applies
 /// over a width mapping.
 fn width_expression(l: &Layer) -> bool {
-    l.symbol_by.stroke_width.as_deref().is_some_and(|e| !e.trim().is_empty())
+    // One that draws: the map ignores one that doesn't parse, and draws the mapping's widths.
+    l.symbol_by.draws_stroke_width(&l.dataset)
 }
 
 /// A MapLibre (version 8) style for a layer, its symbology as expressions over a GeoJSON source.

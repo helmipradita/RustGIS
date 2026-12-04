@@ -2045,7 +2045,8 @@ impl Layer {
             symbol_by::SizeBy::applies_to(self)
                 && self.aggregation.is_none()
                 && self.dataset.field_index(&s.field).is_some()
-                && if widths { self.symbol_by.stroke_width.is_none() } else { self.symbol_by.size.is_none() }
+                // Only one that draws: an expression that doesn't parse is ignored on the map.
+                && if widths { !self.symbol_by.draws_stroke_width(&self.dataset) } else { !self.symbol_by.draws_size(&self.dataset) }
         });
         if let Some(s) = sized
             && widths

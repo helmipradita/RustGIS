@@ -294,6 +294,19 @@ struct Compiled {
     seen: [std::cell::RefCell<Option<(String, Option<Rgba>)>>; 2],
 }
 
+impl SymbolBy {
+    /// Whether the Width expression draws on `ds`: set and parsing against its fields, as
+    /// [`Layer::styler`] reads it. One that doesn't is ignored there, so a mapping's widths show.
+    pub fn draws_stroke_width(&self, ds: &Dataset) -> bool {
+        self.stroke_width.as_deref().is_some_and(|t| query::parse_fields(t, ds).is_ok())
+    }
+
+    /// Whether the Size expression draws on `ds`, as [`SymbolBy::draws_stroke_width`].
+    pub fn draws_size(&self, ds: &Dataset) -> bool {
+        self.size.as_deref().is_some_and(|t| query::parse_fields(t, ds).is_ok())
+    }
+}
+
 impl Compiled {
     /// None where nothing parses against the dataset (an expression naming a field since
     /// removed draws as if it weren't set).
@@ -959,6 +972,18 @@ mod tests {
         let drawn = l.styler(None).symbol(2).stroke_width;
         assert!(drawn > MAX_WIDTH, "{drawn}");
         assert_eq!(wide.width_legend(base, &[], false).last().map(|e| e.symbol.stroke_width), Some(MAX_SIZE));
+        // A Width expression that doesn't parse is ignored on the map, so the legend keeps the
+        // widths it draws; one that parses wins and hides them.
+        l.size_by = Some(by.clone());
+        let mapped = l.styler(None).symbol(2).stroke_width;
+        l.symbol_by.stroke_width = Some("nowhere +".into());
+        assert!(!l.symbol_by.draws_stroke_width(&l.dataset));
+        assert_eq!(l.styler(None).symbol(2).stroke_width, mapped);
+        assert!(l.with_size_legend(Vec::new()).iter().any(|e| e.sized), "the widths the map draws");
+        l.symbol_by.stroke_width = Some("2".into());
+        assert!(l.symbol_by.draws_stroke_width(&l.dataset));
+        assert!(!l.with_size_legend(Vec::new()).iter().any(|e| e.sized), "the expression's widths win");
+        l.symbol_by.stroke_width = None;
         // A polygon layer's mapping draws nothing.
         let mut p = Layer::new(2, Dataset::new("p", GeometryType::Polygon, vec![Field::new("order", FieldType::Integer)]));
         p.size_by = Some(by);
