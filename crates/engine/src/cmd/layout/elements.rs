@@ -1784,7 +1784,7 @@ mod tests {
             json!({"kind": "dynamicText", "text": "{map}", "size": 10}),
             json!({"kind": "picture", "image": PNG, "x": 10, "y": 10, "w": 20, "h": 20}),
             json!({"kind": "table", "frame": frame, "layer": "Countries", "rows": 5, "color": "#112233"}),
-            json!({"kind": "chart", "frame": frame, "layer": "Countries", "field": "pop_est", "color": "#112233", "label": "name", "group": "continent", "statistic": "sum", "order": "ascending", "bars": 5, "other": true, "orientation": "vertical", "values": true, "decimals": 1, "title": "T", "barColor": "#445566", "labelAlign": "right", "classes": false, "mirror": true, "max": 1e9, "hideLabels": true, "barOutline": {"width": 1}}),
+            json!({"kind": "chart", "frame": frame, "layer": "Countries", "field": "pop_est", "color": "#112233", "form": "bars", "label": "name", "group": "continent", "statistic": "sum", "order": "ascending", "bars": 5, "other": true, "orientation": "vertical", "values": true, "decimals": 1, "title": "T", "barColor": "#445566", "labelAlign": "right", "classes": false, "mirror": true, "max": 1e9, "hideLabels": true, "barOutline": {"width": 1}}),
             json!({"kind": "rectangle", "x": 10, "y": 10, "w": 30, "h": 20, "fill": "#112233", "outline": "#445566", "width": 2, "radius": 3, "dash": [4, 2]}),
             json!({"kind": "ellipse", "x": 10, "y": 10, "w": 30, "h": 20, "fill": "#112233", "color": "#445566", "width": 2, "dash": [4, 2]}),
             json!({"kind": "circle", "x": 10, "y": 10, "fill": "#112233", "outline": "#445566", "width": 2}),

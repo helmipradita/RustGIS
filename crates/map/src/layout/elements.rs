@@ -1252,8 +1252,8 @@ impl ElementKind {
         };
         // Stable sorts: equal values keep the layer's order. A form drawing parts of a whole always
         // takes the largest first (#2860), so its limit keeps the largest.
-        let whole = self.chart_form().is_some_and(ChartForm::is_whole);
-        match if whole { &ChartOrder::Descending } else { order } {
+        let largest_first = self.chart_form().is_some_and(ChartForm::is_whole);
+        match if largest_first { &ChartOrder::Descending } else { order } {
             ChartOrder::Descending => drawn.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)),
             ChartOrder::Ascending => drawn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)),
             ChartOrder::Category => drawn.sort_by_cached_key(|(_, i)| name(*i).to_lowercase()),
