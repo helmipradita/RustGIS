@@ -15542,23 +15542,25 @@ mod tests {
         if let Some(l) = m.layer_mut(id) {
             l.renderer =
                 rustgis_map::Renderer::Single(Symbol { fill: red, stroke: blue, stroke_width: 4.0, size: 16.0, marker: Marker::Circle });
-            l.selection = vec![1];
         }
         let camera = Camera { center: Coord::new(0.0, 0.0), res: 1000.0, bearing: 0.0, pitch: 60.0 };
         let view = View { width: 400.0, height: 300.0, pixels_per_point: 1.0, camera, sky: false };
+        // First render unselected so the ground draw loop is tested independently of selection highlight.
         let r = render(&mut m, &view).unwrap();
-        // The point stands upright (red pixels near centre) and is reported by upright_markers.
         let has_red = r.pixmap.pixels().iter().any(|p| p.red() > 200 && p.green() < 60 && p.blue() < 60);
         assert!(has_red, "point marker should stand upright");
         assert_eq!(upright_markers(&mut m, &view, 0.3).len(), 1);
-        // The line feature in the same Point layer must still be drawn on the ground (blue stroke
-        // in the lower half, away from the centre point) and carry its ground selection highlight (cyan).
         let has_ground_blue = r.pixmap.pixels().iter().enumerate().any(|(k, p)| {
             let y = k as u32 / 400;
             y > 180 && p.blue() > 200 && p.red() < 60 && p.green() < 60
         });
         assert!(has_ground_blue, "line feature in a mixed Point layer should draw on the ground in tilted view");
-        let has_cyan = r.pixmap.pixels().iter().enumerate().any(|(k, p)| {
+        // Now select the line and render again to verify its ground selection highlight (cyan).
+        if let Some(l) = m.layer_mut(id) {
+            l.selection = vec![1];
+        }
+        let r_sel = render(&mut m, &view).unwrap();
+        let has_cyan = r_sel.pixmap.pixels().iter().enumerate().any(|(k, p)| {
             let y = k as u32 / 400;
             y > 180 && p.red() < 40 && p.green() > 200 && p.blue() > 230
         });
