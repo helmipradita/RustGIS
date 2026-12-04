@@ -6114,6 +6114,7 @@ fn render_frame(
                 let dest = if direct { &mut pm } else { &mut target };
                 let aggregate = layer.aggregation.filter(|_| layer.bins_points());
                 let extrude = layer.extrusion.as_ref().filter(|_| layer.geometry_type() == GeometryType::Polygon && globe.is_none());
+                let upright_layer = upright.contains(&layer.id);
                 if let Some(a) = aggregate {
                     bins.add((w, h), ctx, &geoms, &rows, a);
                     aggregate_symbol.get_or_insert_with(|| layer.symbol(0));
@@ -6121,9 +6122,10 @@ fn render_frame(
                     // Stood up in perspective over the tilted view (`render_tilted`); its labels still
                     // come from here.
                     drawn_here = false;
-                } else if upright.contains(&layer.id) {
+                } else if upright_layer && drawn.iter().all(|g| matches!(g, None | Some(Geometry::Point(_) | Geometry::MultiPoint(_)))) {
                     // Stood up facing the viewer over the tilted view (`upright_markers`); its labels
-                    // still come from here.
+                    // still come from here. Non-point features in a mixed Point layer fall through so
+                    // they still draw on the ground.
                     drawn_here = false;
                 } else if let Some(x) = extrude.filter(|_| !matches!(labels_to, Labels::Shared)) {
                     let px_per_m = view.pixels_per_point / (map_ground_res(view, &flat) * body);
@@ -6172,6 +6174,9 @@ fn render_frame(
                         #[cfg(test)]
                         cancel::DRAWN.set(cancel::DRAWN.get() + 1);
                         let Some(g) = g else { continue };
+                        if upright_layer && matches!(g, Geometry::Point(_) | Geometry::MultiPoint(_)) {
+                            continue;
+                        }
                         since_look += rustgis_map::lod::vertices(g);
                         let e = extents.get(row).copied().unwrap_or_else(|| g.extent());
                         // A point's marks, shifted from it, or a tall image may show while the point is
@@ -6326,11 +6331,15 @@ fn render_frame(
                     }
                 }
             }
-            // An upright marker shows its own selection.
-            for row in selection.iter().filter(|_| !upright.contains(&layer.id)) {
+            // An upright marker shows its own selection; non-point features in a mixed Point layer
+            // still show their ground selection highlight.
+            for row in selection.iter() {
                 if let Some(Some(g)) = geoms.get(*row)
                     && rows.get(*row) == Some(&true)
                 {
+                    if upright.contains(&layer.id) && matches!(g, Geometry::Point(_) | Geometry::MultiPoint(_)) {
+                        continue;
+                    }
                     // A text graphic's point is invisible: its label carries the frame (`framed`),
                     // drawn with the text wherever that lands (turned, tilted or on the globe).
                     if layer.graphics && rustgis_map::graphics::label(ds_ptr, *row).is_some() {
@@ -15515,6 +15524,45 @@ mod tests {
             l.aggregation = Some(rustgis_map::effects::Aggregation { hexagons: true, size: 20.0 });
         }
         assert!(upright_markers(&mut m, &view, 0.3).is_empty());
+    }
+
+    #[test]
+    fn mixed_point_layer_draws_lines_on_ground_while_points_stand_upright() {
+        let mut m = Map::new("Map");
+        m.basemap = rustgis_map::Basemap::Blank;
+        let mut d = Dataset::new("mixed", GeometryType::Point, vec![]);
+        let dx = 120.0 * 1000.0 / 111_319.49;
+        let dy = 60.0 * 1000.0 / 111_319.49;
+        // Point at the centre stands upright; line below it stays on the ground.
+        d.push(Some(Geometry::Point(Coord::new(0.0, 0.0))), vec![]);
+        d.push(Some(Geometry::Line(vec![vec![Coord::new(-dx, -dy), Coord::new(dx, -dy)]])), vec![]);
+        let id = m.add_dataset(d);
+        let red = Rgba::rgb(255, 0, 0);
+        let blue = Rgba::rgb(0, 0, 255);
+        if let Some(l) = m.layer_mut(id) {
+            l.renderer =
+                rustgis_map::Renderer::Single(Symbol { fill: red, stroke: blue, stroke_width: 4.0, size: 16.0, marker: Marker::Circle });
+            l.selection = vec![1];
+        }
+        let camera = Camera { center: Coord::new(0.0, 0.0), res: 1000.0, bearing: 0.0, pitch: 60.0 };
+        let view = View { width: 400.0, height: 300.0, pixels_per_point: 1.0, camera, sky: false };
+        let r = render(&mut m, &view).unwrap();
+        // The point stands upright (red pixels near centre) and is reported by upright_markers.
+        let has_red = r.pixmap.pixels().iter().any(|p| p.red() > 200 && p.green() < 60 && p.blue() < 60);
+        assert!(has_red, "point marker should stand upright");
+        assert_eq!(upright_markers(&mut m, &view, 0.3).len(), 1);
+        // The line feature in the same Point layer must still be drawn on the ground (blue stroke
+        // in the lower half, away from the centre point) and carry its ground selection highlight (cyan).
+        let has_ground_blue = r.pixmap.pixels().iter().enumerate().any(|(k, p)| {
+            let y = k as u32 / 400;
+            y > 180 && p.blue() > 200 && p.red() < 60 && p.green() < 60
+        });
+        assert!(has_ground_blue, "line feature in a mixed Point layer should draw on the ground in tilted view");
+        let has_cyan = r.pixmap.pixels().iter().enumerate().any(|(k, p)| {
+            let y = k as u32 / 400;
+            y > 180 && p.red() < 40 && p.green() > 200 && p.blue() > 230
+        });
+        assert!(has_cyan, "selected line feature in a mixed Point layer should show ground selection highlight");
     }
 
     /// A diagram shows on an extruded polygon in a flat view, over the extrusion, and on a point
