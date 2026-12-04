@@ -166,7 +166,7 @@ A layout chart did not draw some of its values in full: a treemap draws no box f
 or a report that shows one. The notice says how many bars got no box, how many boxes have no
 name, how many are drawn under a point across, or that its title leaves its boxes no room.
 
-**What to do:** Give the chart a larger box, a shorter title or fewer bars (a lower "bars" count, with an Other bar). A chart of a bar per feature can leave its values of zero and below out with a definition query; a grouped chart can't, as the query changes each group's sum.
+**What to do:** Give the chart a larger box, a shorter title, shorter names or fewer bars (a lower "bars" count, with an Other bar). A chart of a bar per feature can leave its values of zero and below out with a definition query; a grouped chart can't, as the query changes each group's sum.
 
 ### `changed.csv-guard` { #changed.csv-guard }
 
