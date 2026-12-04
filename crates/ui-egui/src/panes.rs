@@ -605,9 +605,14 @@ pub fn patch(p: &egui::Painter, r: Rect, s: &Symbol, g: GeometryType, stack: Sta
 /// The one scale layer `l`'s size rows `sized` share, so the largest symbol, or its marks with
 /// their offsets, fills a patch's box (14 points) and the rows keep comparing.
 fn size_rows_scale(l: &Layer, sized: &[LegendEntry]) -> f32 {
-    // A line layer's rows are widths (#3684): the widest fills the box's height.
+    // A line layer's rows are widths (#3684): the widest, or its stack with offsets and marks,
+    // fills the box's height.
     if l.geometry_type() == GeometryType::Polyline {
-        return sized.iter().map(|e| 14.0 / e.symbol.stroke_width).filter(|k| k.is_finite() && *k > 0.0).fold(1.0, f32::min);
+        let fits = |e: &LegendEntry| {
+            let strokes = Stack::of(l, &e.strokes, &e.fills).strokes;
+            if strokes.is_empty() { 14.0 / e.symbol.stroke_width } else { 7.0 / strokes_reach(strokes, &e.symbol) }
+        };
+        return sized.iter().map(fits).filter(|k| k.is_finite() && *k > 0.0).fold(1.0, f32::min);
     }
     // The scale that fits each row in half the box: marks scale whole, outlines included, while
     // a plain symbol's outline keeps its width, so only its shape takes the scale.
@@ -639,7 +644,8 @@ fn patch_sized(p: &egui::Painter, r: Rect, s: &Symbol, g: GeometryType, k: Optio
             marks_preview(&p.with_clip_rect(r), r.center(), stack.strokes, s, k);
         }
         GeometryType::Polyline if !stack.strokes.is_empty() => {
-            let k = (half / strokes_reach(stack.strokes, s)).min(1.0);
+            // A width row's at the rows' one scale (#3684), smaller only to fit.
+            let k = k.unwrap_or(1.0).min(half / strokes_reach(stack.strokes, s));
             strokes_preview(&p.with_clip_rect(r), (r.min.x + 2.0, r.max.x - 2.0), r.center().y, stack.strokes, s, stack.levels, k);
         }
         GeometryType::Polygon if !stack.fills.is_empty() => crate::fill_editor::preview(p, r.shrink(2.0), stack.fills, s),
@@ -2350,15 +2356,16 @@ fn layer_row(app: &mut RustGisApp, ui: &mut Ui, l: &Layer, scale: f64, reorder: 
             Some(e) => e.to_string(),
             None => l.renderer.field().unwrap_or("").to_string(),
         };
-        // A single symbol's line widths by a field (#3684) have no classed field: their rows name it.
-        if !field.is_empty() {
+        // At most 40 classes, then the size rows the legend ends with.
+        let sizes = l.with_size_legend(Vec::new()).len().min(vector_legend.len());
+        // A single symbol's line widths by a field (#3684) have no classed field: their rows name
+        // it, so no empty heading. Any other layer keeps its heading line.
+        if !field.is_empty() || sizes == 0 {
             ui.horizontal(|ui| {
                 ui.add_space(74.0);
                 ui.label(egui::RichText::new(field).size(11.0).color(t.text_dim));
             });
         }
-        // At most 40 classes, then the size rows the legend ends with.
-        let sizes = l.with_size_legend(Vec::new()).len().min(vector_legend.len());
         let (classes, sized) = vector_legend.split_at(vector_legend.len() - sizes);
         let k = size_rows_scale(l, sized);
         for (e, scale) in classes.iter().take(40).map(|e| (e, None)).chain(sized.iter().map(|e| (e, Some(k)))) {
@@ -10143,6 +10150,11 @@ pub(crate) mod tests {
         let mut wide = l.clone();
         wide.size_by = Some(SizeBy { max_size: 28.0, ..by });
         assert_eq!(size_rows_scale(&wide, &wide.with_size_legend(Vec::new())), 0.5, "the widest fills the patch's height");
+        // A stack of strokes, offset and following the width, fits whole: 7 + 6 / 2 reaches 10.
+        let mut stacked = l.clone();
+        stacked.line_strokes = vec![rustgis_engine::map::LineStroke { offset: 7.0, ..Default::default() }];
+        let rows = stacked.with_size_legend(Vec::new());
+        assert!((size_rows_scale(&stacked, &rows) - 0.7).abs() < 1e-6, "the stack's reach sets the one scale");
     }
 
     /// A size field with no usable automatic range still exposes bounds and can be applied,

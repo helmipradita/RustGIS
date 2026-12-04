@@ -3736,7 +3736,15 @@ fn a_line_layer_is_widened_by_a_field() {
         assert!(err.contains(says), "{bad}: {err}");
     }
     assert_eq!(s.undo_depth(), depth);
-    // A web style draws the widths between the two values.
+    // A web style draws the widths between the two values; the classes of distinct widths.
+    {
+        let l = s.map_mut().layer_mut(id).unwrap();
+        if let rustgis_map::Renderer::Graduated { symbols, .. } = &mut l.renderer {
+            for (i, sym) in symbols.iter_mut().enumerate() {
+                sym.stroke_width = 2.0 + i as f32 * 3.0;
+            }
+        }
+    }
     let dir = std::env::temp_dir().join(format!("rustgis-line-width-style-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("rivers.json").display().to_string();
@@ -3745,16 +3753,34 @@ fn a_line_layer_is_widened_by_a_field() {
     assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("widths by order")), "drawn as on the map: nothing to say");
     let style: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let line = style["layers"].as_array().unwrap().iter().find(|l| l["type"] == "line").unwrap();
-    let own = f64::from(s.map().layer(id).unwrap().renderer.base_symbol().stroke_width);
+    // Without a number, a line keeps its class's width: the classes' widths by the same steps.
+    let own = {
+        let l = s.map().layer(id).unwrap();
+        let rustgis_map::Renderer::Graduated { breaks, symbols, .. } = &l.renderer else { panic!("graduated") };
+        let mut e = vec![json!("step"), json!(["to-number", ["get", "order"]]), json!(f64::from(symbols[0].stroke_width))];
+        for (b, sym) in breaks.iter().zip(symbols.iter().skip(1)) {
+            e.push(json!(b));
+            e.push(json!(f64::from(sym.stroke_width)));
+        }
+        Value::Array(e)
+    };
+    let none = f64::MIN;
+    let n = json!([
+        "case",
+        ["all", ["in", ["typeof", ["get", "order"]], ["literal", ["number", "boolean", "string"]]], ["!=", ["get", "order"], ""]],
+        ["to-number", ["get", "order"], none],
+        none
+    ]);
     assert_eq!(
         line["paint"]["line-width"],
         json!([
-            "case",
-            ["==", ["typeof", ["get", "order"]], "number"],
-            ["min", 100.0, ["interpolate", ["linear"], ["to-number", ["get", "order"]], 1.0, 0.5, 5.0, 6.0]],
-            own
+            "let",
+            "n",
+            n,
+            ["case", ["==", ["var", "n"], none], own, ["min", 100.0, ["interpolate", ["linear"], ["var", "n"], 1.0, 0.5, 5.0, 6.0]]]
         ]),
-        "the widths between the values, capped as on the map; without a number, the symbol's own as on the map"
+        "the widths between the values (booleans and numeric text read as the map reads them), capped as on the map; \
+         without a number, its class's width as on the map"
     );
     // Grown by area on the map, the style's straight line is said.
     s.run("layer.sizeBy", &json!({"layer": "Rivers", "scaling": "area"})).unwrap();
@@ -3778,7 +3804,7 @@ fn a_line_layer_is_widened_by_a_field() {
     );
     let style: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let line = style["layers"].as_array().unwrap().iter().find(|l| l["type"] == "line").unwrap();
-    assert_eq!(line["paint"]["line-width"], json!(own.max(1.0)), "no widths the map overrides");
+    assert_eq!(line["paint"]["line-width"], json!(2.0), "no widths the map overrides: the first class's, as without a mapping");
     s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": null})).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     // A saved project requires a reader that keeps line widths, besides sizes.
