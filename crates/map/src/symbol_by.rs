@@ -144,9 +144,11 @@ impl SizeBy {
             .map(|v| crate::symbology::LegendEntry {
                 label: format!("{} {}", self.field, crate::symbology::fmt_num(v)),
                 symbol: no_width(Symbol { stroke_width: self.width(v), ..like }),
-                // Drawn zero wide, the row draws no strokes either, as `Styler::strokes_for` does.
+                // Drawn zero wide, the row draws no strokes either, as `Styler::strokes_for` does:
+                // one stroke of no width and no colour, as an empty list is the layer's stack to
+                // the legends that draw it (the Layers pane, a layout's legend).
                 strokes: if self.width(v) == 0.0 {
-                    Vec::new()
+                    vec![LineStroke { color: Some(Rgba([0, 0, 0, 0])), width: Some(0.0), markers: None, ..Default::default() }]
                 } else {
                     strokes.iter().map(|st| if grey { LineStroke { color: None, ..*st } } else { *st }).collect()
                 },
@@ -948,7 +950,9 @@ mod tests {
         assert!(grey.iter().all(|e| e.symbol.stroke == crate::symbology::OTHER_FILL && e.strokes[0].color.is_none()), "strokes grey too");
         // A row drawn zero wide draws no strokes either, as the map's line.
         let zero = SizeBy { min_size: 0.0, ..by.clone() }.width_legend(base, &strokes, false);
-        assert_eq!(zero.iter().map(|e| e.strokes.len()).collect::<Vec<_>>(), [0, 1, 1]);
+        assert_eq!(zero.iter().map(|e| e.strokes.len()).collect::<Vec<_>>(), [1, 1, 1]);
+        let none = zero.first().and_then(|e| e.strokes.first()).copied().unwrap_or_default();
+        assert_eq!((none.width, none.color.map(|c| c.a()), none.markers), (Some(0.0), Some(0), None), "a stroke that draws nothing");
         // As wide as the file's ends say, up to MAX_SIZE as the reader takes them: nothing cut.
         let wide = SizeBy { max_size: MAX_SIZE, ..by.clone() };
         l.size_by = Some(wide.clone());

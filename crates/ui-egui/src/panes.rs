@@ -10148,13 +10148,19 @@ pub(crate) mod tests {
         assert_eq!(rows.iter().map(|e| e.symbol.stroke_width).collect::<Vec<_>>(), [0.5, 3.25, 6.0]);
         assert_eq!(size_rows_scale(&l, &rows), 1.0, "up to 14 points: at their widths");
         let mut wide = l.clone();
-        wide.size_by = Some(SizeBy { max_size: 28.0, ..by });
+        wide.size_by = Some(SizeBy { max_size: 28.0, ..by.clone() });
         assert_eq!(size_rows_scale(&wide, &wide.with_size_legend(Vec::new())), 0.5, "the widest fills the patch's height");
         // A stack of strokes, offset and following the width, fits whole: 7 + 6 / 2 reaches 10.
         let mut stacked = l.clone();
         stacked.line_strokes = vec![rustgis_engine::map::LineStroke { offset: 7.0, ..Default::default() }];
         let rows = stacked.with_size_legend(Vec::new());
         assert!((size_rows_scale(&stacked, &rows) - 0.7).abs() < 1e-6, "the stack's reach sets the one scale");
+        // A row drawn zero wide shows none of the layer's stack, as the map draws nothing there.
+        stacked.line_strokes = vec![rustgis_engine::map::LineStroke { width: Some(3.0), ..Default::default() }];
+        stacked.size_by = Some(SizeBy { min_size: 0.0, ..by });
+        let rows = stacked.with_size_legend(Vec::new());
+        let shown = rows.first().map(|e| Stack::of(&stacked, &e.strokes, &e.fills).strokes.to_vec()).unwrap_or_default();
+        assert!(!shown.is_empty() && shown.iter().all(|st| st.width == Some(0.0)), "{shown:?}");
     }
 
     /// A size field with no usable automatic range still exposes bounds and can be applied,
