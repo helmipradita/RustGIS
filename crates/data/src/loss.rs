@@ -164,8 +164,8 @@ loss_codes! {
     DroppedChartShape => (
         "dropped.chart-shape",
         Dropped,
-        "A layout chart left out a shape or a label for some of its values: a treemap draws no box for a value of zero or below, and a box too small for its name is drawn without it.",
-        "Leave the values of zero and below out with a definition query, or give the chart a larger box or fewer bars (\"bars\", or an Other bar)."
+        "A layout chart did not draw some of its values in full: a treemap draws no box for a value of zero or below, a box too small for its name without it, and a box under a point across wider than its share.",
+        "Leave the values of zero and below out with a definition query, or give the chart a larger box, or fewer bars (a lower \"bars\" count, with an Other bar)."
     ),
     ChangedCsvGuard => (
         "changed.csv-guard",

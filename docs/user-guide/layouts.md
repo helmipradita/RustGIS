@@ -1108,7 +1108,8 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   thin gap between them and the **Bar outline** inside each one. Each box has its name, wrapped at
   spaces, and its value with **Values** on, in black or white, whichever contrasts more with the
   box. A box too small for its text keeps its colour without it, and the chart says how many do;
-  a bar of zero or below has no area and gets no box, which the chart says too. Both are losses
+  a bar of zero or below has no area and gets no box, which the chart says too, and a box under a
+  point across is drawn wider than its share, as a bar under a point is. These are losses
   with the code [`dropped.chart-shape`](loss-codes.md#dropped.chart-shape), which `--strict` stops on. The boxes add up
   to the whole, so a grouped treemap sums or counts: **Form** offers Treemap only then, and
   taking a mean, minimum or maximum draws the chart as bars again, saying so. A treemap always

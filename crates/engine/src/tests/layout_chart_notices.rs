@@ -425,6 +425,18 @@ fn a_treemaps_losses_carry_their_code() {
     exported(&mut s, "png");
     let t = coded(&s, mark);
     assert!(t.iter().filter(|(_, c)| *c == Some(LossCode::DroppedChartShape)).count() >= 2, "{t:?}");
+    // A box under a point across is drawn wider than its share, and says so with the code.
+    let mut ds = Dataset::new("Wide", GeometryType::Point, vec![Field::new("n", FieldType::Double)]);
+    for n in [10000.0, 1.0] {
+        ds.push(Some(Geometry::Point(rustgis_data::Coord::new(0.0, 0.0))), vec![Data::Float(n)]);
+    }
+    s.map_mut().add_dataset(ds);
+    let mark = s.notice_mark();
+    s.run("layout.addElement", &json!({"kind": "chart", "layer": "Wide", "field": "n", "form": "treemap", "title": "", "w": 60, "h": 40}))
+        .unwrap();
+    let t = coded(&s, mark);
+    let thin = "1 box of the chart is under 1 pt across: drawn wider than its share until the chart is larger";
+    assert!(t.iter().any(|(t, c)| t == thin && *c == Some(LossCode::DroppedChartShape)), "{t:?}");
     // A clean treemap and bars say no coded loss.
     let mark = s.notice_mark();
     chart(&mut s, json!({"form": "treemap", "title": "", "w": 80, "h": 60}));

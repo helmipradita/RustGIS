@@ -136,8 +136,9 @@ enum NoBoxes {
 /// box has its name, wrapped at spaces, and its value when the look has values, in the ink that
 /// contrasts more with it ([`rustgis_map::layout::chart_ink_on`]), from its top left; a box too small
 /// for all of it, a name past [`TREEMAP_NAME_CHARS`] characters among them, keeps its colour and has
-/// none. Returns how many boxes have no room for their text, or why it draws none. Without a canvas it
-/// only measures, as [`chart_crowded`] does.
+/// none. A box under a point across is drawn a pixel across at least ([`inset`]). Returns how many
+/// boxes have no room for their text and how many are under a point across, or why it draws none.
+/// Without a canvas it only measures, as [`chart_crowded`] does.
 fn treemap(
     mut pm: Option<&mut Canvas>,
     r: Rect,
@@ -145,7 +146,7 @@ fn treemap(
     look: &ChartLook,
     (px, ppp): (f32, f32),
     comma: bool,
-) -> Result<usize, NoBoxes> {
+) -> Result<Boxes, NoBoxes> {
     if !data.bars.iter().any(|(v, _)| *v > 0.0) {
         return Err(NoBoxes::Empty);
     }
@@ -163,9 +164,13 @@ fn treemap(
     let room = (f64::from(r.x()), f64::from(top), f64::from(r.width()), f64::from(room_h));
     let boxes = rustgis_map::layout::treemap(&values, room);
     let (pad, line_h) = (2.0 * ppp, px * 1.2);
-    let mut unnamed = 0;
+    let (mut unnamed, mut thin) = (0, 0);
     for (i, ((v, name), b)) in data.bars.iter().zip(&boxes).enumerate() {
         let Some((x, y, w, h)) = *b else { continue };
+        // Under a point across, as a bar under a point is: drawn wider than its share.
+        if (w as f32).min(h as f32) < POINT * ppp {
+            thin += 1;
+        }
         let (x, w) = inset(x as f32, w as f32, (r.x(), r.right()), gap);
         let (y, h) = inset(y as f32, h as f32, (top, bottom), gap);
         let colour = data.colors.get(i).copied().flatten().unwrap_or(look.bar_color);
@@ -199,7 +204,15 @@ fn treemap(
             }
         }
     }
-    Ok(unnamed)
+    Ok(Boxes { unnamed, thin })
+}
+
+/// What a treemap's boxes are too small for ([`treemap`]): how many have no room for their text,
+/// and how many are under a point across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Boxes {
+    unnamed: usize,
+    thin: usize,
 }
 
 /// A treemap box's start and length along one side, `at` and `len`, a half `gap` in from each end
@@ -283,9 +296,9 @@ fn written_values(vals: &[(f64, String)], look: &ChartLook, comma: bool) -> Vec<
 pub enum Crowded {
     /// A treemap whose title leaves its boxes no room: it draws its placeholder.
     TreemapHead,
-    /// A treemap with this many boxes too small for their name (and value): they keep their
-    /// colour, without it.
-    Unnamed(usize),
+    /// A treemap with boxes too small for their name (and value), which keep their colour without
+    /// it, and boxes under a point across, drawn a pixel across at least.
+    Boxes { unnamed: usize, thin: usize },
     /// Stacked, its title and key leave its bars no room: it draws its placeholder.
     Head,
     /// As columns, their labels and values leave them no height: it draws its placeholder.
@@ -303,7 +316,7 @@ pub fn chart_crowded(data: &rustgis_map::layout::ChartData, look: &ChartLook, w:
     if look.form == ChartForm::Treemap {
         return match treemap(None, r, data, look, (px, 1.0), false) {
             Err(NoBoxes::Head) => Some(Crowded::TreemapHead),
-            Ok(n) if n > 0 => Some(Crowded::Unnamed(n)),
+            Ok(Boxes { unnamed, thin }) if unnamed > 0 || thin > 0 => Some(Crowded::Boxes { unnamed, thin }),
             _ => None,
         };
     }

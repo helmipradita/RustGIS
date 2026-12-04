@@ -579,7 +579,6 @@ pub(in crate::cmd::layout) fn chart_notices(
         ));
     }
     if let Some(why) = rustgis_render::layout::chart_crowded(data, &e.kind.chart_look().unwrap_or_default(), e.w, e.h) {
-        let code = matches!(why, Crowded::Unnamed(_)).then_some(LossCode::DroppedChartShape);
         let text = match why {
             Crowded::Head => {
                 "the chart's title and key leave its bars no room: it draws as a placeholder until its box is taller".to_string()
@@ -591,21 +590,42 @@ pub(in crate::cmd::layout) fn chart_notices(
             Crowded::TreemapHead => {
                 "the chart's title leaves its boxes no room: it draws as a placeholder until its box is taller".to_string()
             }
-            // With values, a box needs room for its value as well as its name.
-            Crowded::Unnamed(n) => {
-                let valued = e.kind.chart_look().is_some_and(|l| l.values);
-                let what = match (n == 1, valued) {
-                    (true, false) => "its name",
-                    (true, true) => "its name and value",
-                    (false, false) => "their names",
-                    (false, true) => "their names and values",
-                };
-                let (boxes, have, keep) =
-                    if n == 1 { ("1 box".to_string(), "has", "it keeps its") } else { (format!("{n} boxes"), "have", "they keep their") };
-                format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger")
+            // A treemap's boxes too small for their text, and those under a point across, are losses.
+            Crowded::Boxes { unnamed, thin } => {
+                let code = Some(LossCode::DroppedChartShape);
+                if unnamed > 0 {
+                    // With values, a box needs room for its value as well as its name.
+                    let valued = e.kind.chart_look().is_some_and(|l| l.values);
+                    let what = match (unnamed == 1, valued) {
+                        (true, false) => "its name",
+                        (true, true) => "its name and value",
+                        (false, false) => "their names",
+                        (false, true) => "their names and values",
+                    };
+                    let (boxes, have, keep) = if unnamed == 1 {
+                        ("1 box".to_string(), "has", "it keeps its")
+                    } else {
+                        (format!("{unnamed} boxes"), "have", "they keep their")
+                    };
+                    said.push((
+                        format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger"),
+                        code,
+                    ));
+                }
+                if thin > 0 {
+                    let (boxes, are) = if thin == 1 { ("1 box".to_string(), "is") } else { (format!("{thin} boxes"), "are") };
+                    said.push((
+                        format!(
+                            "{boxes} of the chart {are} under 1 pt across: drawn wider than {} share until the chart is larger",
+                            if thin == 1 { "its" } else { "their" }
+                        ),
+                        code,
+                    ));
+                }
+                return said;
             }
         };
-        said.push((text, code));
+        said.push((text, None));
     }
     said
 }

@@ -10376,20 +10376,23 @@ fn a_treemaps_crowded_boxes_are_counted() {
     // Roomy: every name fits.
     assert_eq!(chart_crowded(&names(2), &look, 80.0, 60.0), None);
     // Fifteen in a small box: the small ones have no room.
-    let Some(Crowded::Unnamed(n)) = chart_crowded(&names(15), &look, 40.0, 25.0) else { panic!("some unnamed") };
+    let Some(Crowded::Boxes { unnamed: n, .. }) = chart_crowded(&names(15), &look, 40.0, 25.0) else { panic!("some unnamed") };
     assert!((1..15).contains(&n), "{n}");
     // Values, too, need room; a name with no spaces wider than its box has none.
     let valued = ChartLook { values: true, ..look };
-    assert!(matches!(chart_crowded(&names(15), &valued, 40.0, 25.0), Some(Crowded::Unnamed(v)) if v >= n));
+    assert!(matches!(chart_crowded(&names(15), &valued, 40.0, 25.0), Some(Crowded::Boxes { unnamed: v, .. }) if v >= n));
     let long = rustgis_map::layout::ChartData { bars: vec![(1.0, "Supercalifragilistic".repeat(3))], labelled: true, ..Default::default() };
-    assert_eq!(chart_crowded(&long, &look, 20.0, 20.0), Some(Crowded::Unnamed(1)));
+    assert_eq!(chart_crowded(&long, &look, 20.0, 20.0), Some(Crowded::Boxes { unnamed: 1, thin: 0 }));
     // A name past the characters a box writes isn't written, however large the box.
     let longest =
         rustgis_map::layout::ChartData { bars: vec![(1.0, "a ".repeat(TREEMAP_NAME_CHARS))], labelled: true, ..Default::default() };
-    assert_eq!(chart_crowded(&longest, &look, 2000.0, 2000.0), Some(Crowded::Unnamed(1)));
+    assert_eq!(chart_crowded(&longest, &look, 2000.0, 2000.0), Some(Crowded::Boxes { unnamed: 1, thin: 0 }));
     // Unlabelled and without values, a box has nothing to write.
-    let bare = rustgis_map::layout::ChartData { labelled: false, ..names(15) };
-    assert_eq!(chart_crowded(&bare, &look, 5.0, 5.0), None);
+    let bare = rustgis_map::layout::ChartData { labelled: false, ..names(2) };
+    assert_eq!(chart_crowded(&bare, &look, 30.0, 30.0), None);
+    // A box under a point across is counted, labelled or not (#2860), as a bar under a point is.
+    let thin = rustgis_map::layout::ChartData { bars: vec![(1000.0, String::new()), (1.0, String::new())], ..Default::default() };
+    assert_eq!(chart_crowded(&thin, &look, 60.0, 40.0), Some(Crowded::Boxes { unnamed: 0, thin: 1 }));
     // A title in a box too short for it and a line of boxes.
     let titled = rustgis_map::layout::ChartData { title: "Area by class".into(), ..names(2) };
     assert_eq!(chart_crowded(&titled, &look, 60.0, 3.0), Some(Crowded::TreemapHead));

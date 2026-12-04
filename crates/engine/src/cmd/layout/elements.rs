@@ -665,10 +665,10 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
             if let Some(said) = stack_or_refuse(p, &mut o)? {
                 return Err(said);
             }
-            // So is its form; the keys it doesn't read are kept, and said.
-            if let Some(said) = form_or_refuse(p, &mut o, true)? {
-                return Err(said);
-            }
+            // So is its form: a new chart's form is the one given, so one it can't take is refused
+            // (the error) and never let go, which leaves nothing to say. The keys it doesn't read are
+            // kept, and said.
+            form_or_refuse(p, &mut o, true)?;
             unread = unread_by_form(p, &o);
             // Not given: the first numeric field, or for a count the field it groups by.
             let field = match given_name(p, "field", "a field's name")? {

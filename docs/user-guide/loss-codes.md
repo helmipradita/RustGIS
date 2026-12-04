@@ -160,13 +160,13 @@ Changed means data is still there but was altered, such as cut short or rounded.
 
 ### `dropped.chart-shape` { #dropped.chart-shape }
 
-A layout chart left out a shape or a label for some of its values: a treemap draws no box for a value of zero or below, and a box too small for its name is drawn without it.
+A layout chart did not draw some of its values in full: a treemap draws no box for a value of zero or below, a box too small for its name without it, and a box under a point across wider than its share.
 
 **Where you see it:** adding or changing a layout chart drawn as a treemap, and exporting a layout
-or a report that shows one. The notice says how many bars got no box, or how many boxes have no
-name.
+or a report that shows one. The notice says how many bars got no box, how many boxes have no
+name, or how many are under a point across.
 
-**What to do:** Leave the values of zero and below out with a definition query, or give the chart a larger box or fewer bars ("bars", or an Other bar).
+**What to do:** Leave the values of zero and below out with a definition query, or give the chart a larger box, or fewer bars (a lower "bars" count, with an Other bar).
 
 ### `changed.csv-guard` { #changed.csv-guard }
 
