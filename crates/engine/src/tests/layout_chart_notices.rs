@@ -456,6 +456,9 @@ fn a_treemaps_losses_carry_their_code() {
     }
     let t = said(&mut s, "layout.update", json!({"element": mean, "values": true}));
     assert!(!t.iter().any(|t| t.contains("again")), "{t:?}");
+    // Drawn as bars, it reads the keys only bars read: none is said to be unread.
+    let t = said(&mut s, "layout.update", json!({"element": mean, "order": "ascending", "mirror": true}));
+    assert!(!t.iter().any(|t| t.contains("doesn't read")), "{t:?}");
     let stored = s.project.layouts[0].elements.iter().find(|e| u64::from(e.id) == mean).map(|e| e.kind.clone());
     assert!(matches!(stored, Some(ElementKind::Chart { form: ChartForm::Treemap, .. })), "{stored:?}");
     // A treemap it could draw, turned to a mean, is drawn as bars again, and says so.

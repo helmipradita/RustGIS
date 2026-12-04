@@ -332,9 +332,10 @@ pub(in crate::cmd::layout) fn form_or_refuse(p: &Value, o: &mut ChartOptions, dr
 
 /// What a chart of `o` says of the keys `p` gives that its form doesn't read: a treemap has no
 /// order but the largest first, no orientation, mirror, maximum or stack, and its names are in its
-/// boxes (#2860). They are kept, for its bars; none for bars.
+/// boxes (#2860). They are kept, for its bars; none for bars, nor for a stored form it can't take,
+/// which is drawn as bars and reads them.
 pub(in crate::cmd::layout) fn unread_by_form(p: &Value, o: &ChartOptions) -> Option<String> {
-    if o.form == ChartForm::Bars {
+    if o.form == ChartForm::Bars || rustgis_map::layout::chart_form_refusal(o.form, o.group.as_deref(), o.statistic).is_some() {
         return None;
     }
     let unread: Vec<&str> = BARS_ONLY_KEYS.iter().copied().filter(|k| gives(p, k)).collect();
