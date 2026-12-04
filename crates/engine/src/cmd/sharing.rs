@@ -900,12 +900,13 @@ pub(crate) fn note_label_classes(s: &mut Session, kind: &str, p: &Value) {
             return Some(format!("{}'s style draws its points at their classes' sizes: their sizes by {} aren't in it.", l.name, by.field));
         }
         // Only where the style draws them: a field the layer lacks draws no widths in either.
+        l.dataset.field_index(&by.field)?;
         if width_expression(l) {
             widths = Some(format!(
                 "{}'s style draws its lines at their symbol's width: on the map its Width expression sets them, over their widths by {}, and neither is in the style.",
                 l.name, by.field
             ));
-        } else if by.scaling != rustgis_map::symbol_by::SizeScaling::Radius && by.max > by.min && l.dataset.field_index(&by.field).is_some() {
+        } else if by.scaling != rustgis_map::symbol_by::SizeScaling::Radius && by.max > by.min {
             widths = Some(format!(
                 "{}'s style draws its lines growing in a straight line from {} to {} points: their widths by {} grow by area on the map.",
                 l.name, by.min_size, by.max_size, by.field
