@@ -3771,7 +3771,12 @@ fn a_line_layer_is_widened_by_a_field() {
     let none = f64::MIN;
     let n = json!([
         "case",
-        ["all", ["in", ["typeof", ["get", "order"]], ["literal", ["number", "boolean", "string"]]], ["!=", ["get", "order"], ""]],
+        [
+            "all",
+            ["in", ["typeof", ["get", "order"]], ["literal", ["number", "boolean", "string"]]],
+            ["!=", ["get", "order"], ""],
+            ["<", ["abs", ["to-number", ["get", "order"], none]], f64::MAX]
+        ],
         ["to-number", ["get", "order"], none],
         none
     ]);

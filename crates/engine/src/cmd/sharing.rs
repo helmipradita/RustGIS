@@ -1045,14 +1045,21 @@ pub fn web_style(l: &Layer) -> Value {
                 .filter(|_| !width_expression(l));
             let line_width = match by {
                 Some(b) => {
-                    // The map reads booleans and text as numbers too (`Value::as_f64`): `n` is the
-                    // value as a number, NO_NUMBER where there is none (null, empty or other
-                    // text; text of spaces alone reads as 0 in MapLibre).
+                    // The map reads booleans and text as numbers too, finite ones only
+                    // (`Value::as_f64`): `n` is the value as a number, NO_NUMBER where there is
+                    // none (null, empty or other text, Infinity, NaN; text of spaces alone reads
+                    // as 0 in MapLibre). NaN and infinities aren't below f64::MAX in size.
                     let field = prop(&b.field);
+                    let num = json!(["to-number", field, NO_NUMBER]);
                     let n = json!([
                         "case",
-                        ["all", ["in", ["typeof", field], ["literal", ["number", "boolean", "string"]]], ["!=", field, ""]],
-                        ["to-number", field, NO_NUMBER],
+                        [
+                            "all",
+                            ["in", ["typeof", field], ["literal", ["number", "boolean", "string"]]],
+                            ["!=", field, ""],
+                            ["<", ["abs", num], f64::MAX]
+                        ],
+                        num,
                         NO_NUMBER
                     ]);
                     // As the map draws them: between the ends as set; a feature without a number

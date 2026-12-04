@@ -231,7 +231,7 @@ loss_codes! {
         "approximated.style",
         Approximated,
         "A web style draws part of a layer's symbology differently from the map, such as line widths by a field that grow by area on the map and in a straight line in the style.",
-        "Set the layer's symbology to what the style can draw (for widths by a field, Scaling In a straight line), then share or export the style again."
+        "Set the layer's symbology to what the style can draw (for widths by a field, Scaling In a straight line, and no Width expression over them), then share or export the style again."
     ),
     AssumedNullMarker => (
         "assumed.null-marker",
