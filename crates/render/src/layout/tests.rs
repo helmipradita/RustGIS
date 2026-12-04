@@ -10481,3 +10481,17 @@ fn a_treemaps_thin_box_stays_inside_and_its_ink_reads_over_the_paper() {
     let white = (2..40).flat_map(|x| (2..14).map(move |y| (x, y))).any(|(x, y)| c.pixmap().pixel(x, y).is_some_and(|p| p.red() > 200));
     assert!(white, "white on the faint black box over black paper");
 }
+
+/// A value so small beside the largest that the first row takes all the room gets a box of no
+/// width (#2860): drawn a pixel across inside the chart and counted among the thin boxes, so the
+/// chart says it isn't drawn to its share.
+#[test]
+fn a_treemaps_box_rounded_to_nothing_is_counted_as_thin() {
+    let data = rustgis_map::layout::ChartData { bars: vec![(1e308, String::new()), (1e-200, String::new())], ..Default::default() };
+    let look = ChartLook { form: ChartForm::Treemap, ..ChartLook::default() };
+    assert_eq!(chart_crowded(&data, &look, 60.0, 40.0), Some(Crowded::Boxes { unnamed: 0, thin: 1 }));
+    let mut c = Canvas::new(240, 120).unwrap();
+    chart(&mut c, Rect::from_xywh(20.0, 0.0, 200.0, 120.0).unwrap(), &data, &look, INK, 1.0, false);
+    let painted = |x: u32| (0..120).any(|y| c.pixmap().pixel(x, y).is_some_and(|p| p.alpha() > 0));
+    assert!(!painted(221) && !painted(19), "nothing outside the chart");
+}
