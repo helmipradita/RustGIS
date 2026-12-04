@@ -358,8 +358,8 @@ pub(crate) fn color(p: &Value, k: &str, d: Rgba) -> Result<Rgba, String> {
 pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResult {
     const NO_PICTURE: &str = "a picture needs an image or a path";
     let kind = ps(p, "kind").ok_or("kind is required")?;
-    // What a chart's form doesn't read of what it is given (#2860).
-    let mut unread = None;
+    // What a new chart says of its form and of the keys its form doesn't read (#2860).
+    let mut chart_said: Vec<String> = Vec::new();
     // A profile reads its own keys (#2863 part 2), several of them other kinds' too.
     if kind == "profile" {
         return add_profile(s, p);
@@ -671,10 +671,10 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 return Err(said);
             }
             // So is its form: a new chart's form is the one given, so one it can't take is refused
-            // (the error) and never let go, which leaves nothing to say. The keys it doesn't read are
-            // kept, and said.
-            form_or_refuse(p, &mut o, true)?;
-            unread = unread_by_form(p, &o);
+            // (the error) rather than let go; whatever else it says is said. The keys it doesn't read
+            // are kept, and said.
+            chart_said.extend(form_or_refuse(p, &mut o, true)?);
+            chart_said.extend(unread_by_form(p, &o));
             // Not given: the first numeric field, or for a count the field it groups by.
             let field = match given_name(p, "field", "a field's name")? {
                 Some(fl) => ds.field_index(fl).and_then(|i| ds.fields.get(i)).ok_or_else(|| format!("no field '{fl}'"))?,
@@ -885,7 +885,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
         say_raster_keys(s, i, id);
     }
     if kind == "chart" {
-        if let Some(said) = unread {
+        for said in chart_said {
             s.notify(said, false);
         }
         say_chart_losses(s, i, id);
