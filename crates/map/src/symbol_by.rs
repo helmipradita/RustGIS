@@ -103,9 +103,10 @@ impl SizeBy {
         scaled_size(v, self.min, self.max, self.min_size, self.max_size, self.scaling).clamp(0.0, MAX_SIZE)
     }
 
-    /// A line's width for a value, in points: [`SizeBy::size`] no wider than [`MAX_WIDTH`].
+    /// A line's width for a value, in points: [`SizeBy::size`], up to [`MAX_SIZE`] as the reader
+    /// and `layer.sizeBy` take its ends, so a saved width is drawn as saved.
     pub fn width(&self, v: f64) -> f32 {
-        self.size(v).min(MAX_WIDTH)
+        self.size(v)
     }
 
     /// Whether it applies to `l`: a point layer whose colours come from Unique Values or Graduated
@@ -429,7 +430,7 @@ impl<'a> Styler<'a> {
     fn apply(&self, row: usize, mut sym: Symbol) -> Symbol {
         if let Some(size) = self.mapped_size(row) {
             if self.widths {
-                sym.stroke_width = size.min(MAX_WIDTH);
+                sym.stroke_width = size;
             } else {
                 sym.size = size;
             }
@@ -948,9 +949,12 @@ mod tests {
         // A row drawn zero wide draws no strokes either, as the map's line.
         let zero = SizeBy { min_size: 0.0, ..by.clone() }.width_legend(base, &strokes, false);
         assert_eq!(zero.iter().map(|e| e.strokes.len()).collect::<Vec<_>>(), [0, 1, 1]);
-        // At most MAX_WIDTH wide, whatever a crafted file holds.
-        l.size_by = Some(SizeBy { max_size: MAX_SIZE, ..by.clone() });
-        assert_eq!(l.styler(None).symbol(2).stroke_width, MAX_WIDTH);
+        // As wide as the file's ends say, up to MAX_SIZE as the reader takes them: nothing cut.
+        let wide = SizeBy { max_size: MAX_SIZE, ..by.clone() };
+        l.size_by = Some(wide.clone());
+        let drawn = l.styler(None).symbol(2).stroke_width;
+        assert!(drawn > MAX_WIDTH, "{drawn}");
+        assert_eq!(wide.width_legend(base, &[], false).last().map(|e| e.symbol.stroke_width), Some(MAX_SIZE));
         // A polygon layer's mapping draws nothing.
         let mut p = Layer::new(2, Dataset::new("p", GeometryType::Polygon, vec![Field::new("order", FieldType::Integer)]));
         p.size_by = Some(by);

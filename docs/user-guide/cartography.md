@@ -98,7 +98,7 @@ Strahler order or a road layer with its traffic: **Width by**, in the Symbology 
 **Single Symbol**, **Unique Values** or **Graduated Colors** line layer, picks the field. As for
 **Size by**, **Use field range** takes the field's smallest and largest values, or type the
 **Values** drawn narrowest and widest and click **Apply**; then set the **Widths** they take
-(points, 0.5 to 6 by default, at most 100). **Scaling** is **In a straight line** by default (a
+(points, 0.5 to 6 by default, at most 400). **Scaling** is **In a straight line** by default (a
 value halfway along the range draws a line halfway between the two widths) or **By area**. Values
 past either end take that end's width; a line whose value is empty or not a number keeps its
 symbol's width, and a width of 0 draws nothing. Each line keeps its colour: the single symbol's,

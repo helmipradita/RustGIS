@@ -1054,14 +1054,12 @@ pub fn web_style(l: &Layer) -> Value {
                         ["to-number", field, NO_NUMBER],
                         NO_NUMBER
                     ]);
-                    // As the map draws them: the ends as set, the width between them capped at
-                    // MAX_WIDTH (a file can hold ends past it); a feature without a number at its
-                    // class's width.
+                    // As the map draws them: between the ends as set; a feature without a number
+                    // at its class's width.
                     let grows =
                         json!(["interpolate", ["linear"], ["var", "n"], b.min, f64::from(b.min_size), b.max, f64::from(b.max_size)]);
-                    let capped = json!(["min", f64::from(rustgis_map::symbol_by::MAX_WIDTH), grows]);
                     let own = by_class(&|s| json!(f64::from(s.stroke_width)), json!(1.0));
-                    json!(["let", "n", n, ["case", ["==", ["var", "n"], NO_NUMBER], own, capped]])
+                    json!(["let", "n", n, ["case", ["==", ["var", "n"], NO_NUMBER], own, grows]])
                 }
                 None => json!(width.max(1.0)),
             };

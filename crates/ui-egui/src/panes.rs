@@ -6707,9 +6707,9 @@ fn marker_rotation_row(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::ma
 /// colours, or a line layer's lines are widened by: none, or one of its number fields, with the
 /// values and sizes (widths) at the two ends and how the size grows between them.
 fn size_by_rows(app: &mut RustGisApp, ui: &mut Ui, l: &rustgis_engine::map::Layer) {
-    use rustgis_engine::map::symbol_by::{MAX_SIZE, MAX_WIDTH, SizeBy, SizeScaling};
+    use rustgis_engine::map::symbol_by::{MAX_SIZE, SizeBy, SizeScaling};
     let lines = SizeBy::sets_widths(l);
-    let (most, small, large) = if lines { (MAX_WIDTH, 0.5, 6.0) } else { (MAX_SIZE, 4.0, 24.0) };
+    let (most, small, large) = if lines { (MAX_SIZE, 0.5, 6.0) } else { (MAX_SIZE, 4.0, 24.0) };
     let cur = l.size_by.as_ref();
     let pending_id = egui::Id::unique(("size_by_pending", l.instance_id()));
     let mut pending = ui.data_mut(|d| d.get_temp::<(Option<SizeBy>, SizeBy)>(pending_id));

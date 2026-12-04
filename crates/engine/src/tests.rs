@@ -3677,8 +3677,8 @@ fn a_classified_point_layer_is_sized_by_a_field() {
 }
 
 /// `layer.sizeBy` widens a line layer's lines by a field (#3684), as a stream network by its
-/// order: under a single symbol too, 0.5 to 6 points in a straight line by default, at most 100
-/// wide; its legend rows show the widths; a web style draws them; and a saved project requires a
+/// order: under a single symbol too, 0.5 to 6 points in a straight line by default, at most 400
+/// wide as a marker's size and as the reader takes them; its legend rows show the widths; a web style draws them; and a saved project requires a
 /// reader that keeps them.
 #[test]
 fn a_line_layer_is_widened_by_a_field() {
@@ -3728,7 +3728,7 @@ fn a_line_layer_is_widened_by_a_field() {
     s.run("layer.symbolBy", &json!({"layer": "Rivers", "strokeWidth": null})).unwrap();
     let depth = s.undo_depth();
     for (bad, says) in [
-        (json!({"layer": "Rivers", "field": "order", "maxSize": 150}), "maxSize is from 0 to 100"),
+        (json!({"layer": "Rivers", "field": "order", "maxSize": 500}), "maxSize is from 0 to 400"),
         (json!({"layer": "Rivers", "field": "nowhere"}), "no field named"),
         (json!({"layer": "Countries", "field": "pop_est"}), "line and point layers"),
     ] {
@@ -3736,6 +3736,10 @@ fn a_line_layer_is_widened_by_a_field() {
         assert!(err.contains(says), "{bad}: {err}");
     }
     assert_eq!(s.undo_depth(), depth);
+    // Wider than a Width expression's 100 points, as wide as asked: a saved file's widths draw as saved.
+    s.run("layer.sizeBy", &json!({"layer": "Rivers", "maxSize": 150})).unwrap();
+    assert_eq!(width_of(&s, 5), 150.0);
+    s.run("layer.sizeBy", &json!({"layer": "Rivers", "maxSize": 6})).unwrap();
     // A web style draws the widths between the two values; the classes of distinct widths.
     {
         let l = s.map_mut().layer_mut(id).unwrap();
@@ -3773,13 +3777,8 @@ fn a_line_layer_is_widened_by_a_field() {
     ]);
     assert_eq!(
         line["paint"]["line-width"],
-        json!([
-            "let",
-            "n",
-            n,
-            ["case", ["==", ["var", "n"], none], own, ["min", 100.0, ["interpolate", ["linear"], ["var", "n"], 1.0, 0.5, 5.0, 6.0]]]
-        ]),
-        "the widths between the values (booleans and numeric text read as the map reads them), capped as on the map; \
+        json!(["let", "n", n, ["case", ["==", ["var", "n"], none], own, ["interpolate", ["linear"], ["var", "n"], 1.0, 0.5, 5.0, 6.0]]]),
+        "the widths between the values (booleans and numeric text read as the map reads them), as on the map; \
          without a number, its class's width as on the map"
     );
     // Grown by area on the map, the style's straight line is said.
