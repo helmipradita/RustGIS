@@ -212,9 +212,9 @@ Likewise a label class keeping other than 2 points free round its labels (`label
 step: an older reader would place the labels 2 points apart and save them again without the
 clearances, or run the step without it.
 
-A layer whose points or lines are obstacles for labels (`labels.placement` with an `obstacleWeight` other
+A layer whose features are obstacles for labels (`labels.placement` with an `obstacleWeight` other
 than 0) requires `label-obstacles`, in a layer, a saved style or a saved `labels.placement` step:
-an older reader would place the labels over the points or lines and save the layer again without the weight,
+an older reader would place the labels over the features and save the layer again without the weight,
 or run the step without it.
 
 A label class removing duplicates (`labels.placement` with a `removeDuplicates` distance) requires
@@ -435,6 +435,15 @@ Projects with a legend whose line and polygon patches aren't at their default si
 default and saving the legend again without the size (#3559). Saved `layout.addElement` and
 `layout.update` commands whose `patchWidth` or `patchHeight` is a number other than the default
 require it too; `null` and the defaults need nothing. A saved `layout.import` or
+`report.existingTemplate` carrying such a legend requires it as well, and a layout file
+(`.rgislayout`) with one lists it in its header.
+
+Projects with a legend whose title, layer names or class labels have a weight or a colour of their
+own (`styles` on a legend element) require `layout-legend-level-style`, so an older reader refuses
+them instead of drawing the usual weights in the legend's ink and saving the legend again without
+them (#3676). Saved `layout.addElement` and `layout.update` commands whose `titleBold`,
+`titleColor`, `layerNameBold`, `layerNameColor`, `labelBold` or `labelColor` is set require it too;
+`null`, and `""` for a colour, need nothing. A saved `layout.import` or
 `report.existingTemplate` carrying such a legend requires it as well, and a layout file
 (`.rgislayout`) with one lists it in its header.
 
