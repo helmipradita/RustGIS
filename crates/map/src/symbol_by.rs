@@ -103,8 +103,8 @@ impl SizeBy {
         scaled_size(v, self.min, self.max, self.min_size, self.max_size, self.scaling).clamp(0.0, MAX_SIZE)
     }
 
-    /// A line's width for a value, in points: [`SizeBy::size`], up to [`MAX_SIZE`] as the reader
-    /// and `layer.sizeBy` take its ends, so a saved width is drawn as saved.
+    /// A line's width for a value, in points: the same as [`SizeBy::size`] (a line's width takes
+    /// a marker's ends, up to [`MAX_SIZE`]); named for the line callers.
     pub fn width(&self, v: f64) -> f32 {
         self.size(v)
     }

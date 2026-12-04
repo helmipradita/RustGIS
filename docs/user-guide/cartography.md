@@ -103,7 +103,8 @@ value halfway along the range draws a line halfway between the two widths) or **
 past either end take that end's width; a line whose value is empty or not a number keeps its
 symbol's width, and a width of 0 draws nothing. Each line keeps its colour: the single symbol's,
 or its class's, so **Graduated Colors** on the same field gives both colour and width. Stacked
-**Strokes** whose width is **From symbol** follow it; a stroke with a width of its own keeps it.
+**Strokes** whose width is **From symbol** follow it; a stroke with a width of its own keeps it,
+unless the line is drawn 0 wide by its field, when none of its strokes draw.
 
 The legend shows the smallest, middle and largest value at their widths: in place of a single
 symbol's row, in its colour, or after the classes, in grey. A **Width** by expression, if set,
