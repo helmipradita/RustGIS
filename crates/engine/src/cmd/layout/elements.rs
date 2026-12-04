@@ -635,6 +635,7 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
                 valign,
                 line_spacing,
                 case,
+                halo: text_halo(p, TextHalo::default())?,
             };
             (if kind == "text" { "Text" } else { "Dynamic Text" }, place(p, l, (15.0, 12.0, 120.0, (size * 0.5).max(8.0)))?, k)
         }
@@ -893,7 +894,9 @@ pub(in crate::cmd::layout) fn add_element(s: &mut Session, p: &Value) -> CmdResu
     say_table_cut(s, i, id);
     // A legend's title lines its box has no height for are said when it is given a title or a
     // subtitle (#3129), as `layout.update` does; a legend given neither says nothing, as before.
-    if kind != "legend" || ["title", "subtitle", "titleBold", "titleColor"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+    if kind != "legend"
+        || ["title", "subtitle", "titleBold", "titleColor", "titleSizeFactor"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()))
+    {
         say_text_fit(s, i, id, true);
     }
     say_text_statistics(s, i, id);
@@ -1258,10 +1261,13 @@ const ADD_LEGEND_KEYS: &[&str] = &[
     "patchHeight",
     "titleBold",
     "titleColor",
+    "titleSizeFactor",
     "layerNameBold",
     "layerNameColor",
+    "layerNameSizeFactor",
     "labelBold",
     "labelColor",
+    "labelSizeFactor",
     "font",
     "fallback",
     "color",
@@ -1311,6 +1317,9 @@ const ADD_TEXT_KEYS: &[&str] = &[
     "valign",
     "lineSpacing",
     "case",
+    "halo",
+    "haloColor",
+    "haloWidth",
 ];
 
 /// Keys read by `layout.addElement` for a picture (#3074).
@@ -1789,7 +1798,7 @@ mod tests {
         let calls = [
             json!({"kind": "northArrow", "layout": 0, "frame": frame, "x": 10, "y": 10, "w": 15, "h": 20, "style": "compass", "fill": "#112233", "outline": "#445566", "font": "sans", "fallback": null, "background": {"fill": "#FFFFFF"}}),
             json!({"kind": "scaleBar", "frame": frame, "x": 10, "y": 10, "w": 60, "h": 12, "style": "stepped", "units": "miles", "divisions": 3, "subdivisions": 2, "divisionsBeforeZero": 1, "labelPosition": "below", "unitLabel": "mi", "unitLabelPosition": "afterBar", "fit": "adjustWidth", "decimals": 1, "textSize": 9, "color": "#112233", "fill": "#FFFFFF", "font": "sans", "fallback": null}),
-            json!({"kind": "legend", "frame": frame, "title": "T", "allClasses": true, "hideOther": true, "showNoData": true, "exclude": [], "layerOrder": [], "columns": 2, "labels": {}, "textSize": 8, "fit": "adjustSize", "showLayerNames": false, "showCounts": true, "sizes": "nested", "patchWidth": 20, "patchHeight": 12, "titleBold": false, "titleColor": "#112233", "layerNameBold": true, "layerNameColor": "#112233", "labelBold": true, "labelColor": "#112233", "color": "#112233"}),
+            json!({"kind": "legend", "frame": frame, "title": "T", "allClasses": true, "hideOther": true, "showNoData": true, "exclude": [], "layerOrder": [], "columns": 2, "labels": {}, "textSize": 8, "fit": "adjustSize", "showLayerNames": false, "showCounts": true, "sizes": "nested", "patchWidth": 20, "patchHeight": 12, "titleBold": false, "titleColor": "#112233", "layerNameBold": true, "layerNameColor": "#112233", "labelBold": true, "labelColor": "#112233", "titleSizeFactor": 2, "layerNameSizeFactor": 1.5, "labelSizeFactor": 0.5, "color": "#112233"}),
             json!({"kind": "colorbar", "frame": frame, "title": "T", "orientation": "vertical", "ticks": 3, "tickSide": "left", "reverse": true, "color": "#112233"}),
             json!({"kind": "text", "text": "A", "size": 14, "color": "#112233", "bold": true, "italic": true, "align": "center", "letterSpacing": 1, "font": "Some Family", "fallback": "serif", "rotation": 90, "wrap": true, "valign": "middle", "lineSpacing": 1.5, "case": "upper", "name": "ignored"}),
             json!({"kind": "dynamicText", "text": "{map}", "size": 10}),
