@@ -136,8 +136,8 @@ enum NoBoxes {
 /// box has its name, wrapped at spaces, and its value when the look has values, in the ink that
 /// contrasts more with it ([`rustgis_map::layout::chart_ink_on`]), from its top left; a box too small
 /// for all of it, a name past [`TREEMAP_NAME_CHARS`] characters among them, keeps its colour and has
-/// none. A box under a point across is drawn a pixel across at least ([`inset`]). Returns how many
-/// boxes have no room for their text and how many are under a point across, or why it draws none.
+/// none. A box under a pixel across is drawn a pixel across ([`inset`]). Returns how many boxes have
+/// no room for their text and how many are drawn under a point across, or why it draws none.
 /// Without a canvas it only measures, as [`chart_crowded`] does.
 fn treemap(
     mut pm: Option<&mut Canvas>,
@@ -167,12 +167,12 @@ fn treemap(
     let (mut unnamed, mut thin) = (0, 0);
     for (i, ((v, name), b)) in data.bars.iter().zip(&boxes).enumerate() {
         let Some((x, y, w, h)) = *b else { continue };
-        // Under a point across, as a bar under a point is: drawn wider than its share.
-        if (w as f32).min(h as f32) < POINT * ppp {
-            thin += 1;
-        }
         let (x, w) = inset(x as f32, w as f32, (r.x(), r.right()), gap);
         let (y, h) = inset(y as f32, h as f32, (top, bottom), gap);
+        // Under a point across as drawn, its gaps taken, as a bar under a point is: not its share.
+        if w.min(h) < POINT * ppp {
+            thin += 1;
+        }
         let colour = data.colors.get(i).copied().flatten().unwrap_or(look.bar_color);
         if let Some(pm) = pm.as_deref_mut() {
             fill(pm, colour, x, y, w, h);

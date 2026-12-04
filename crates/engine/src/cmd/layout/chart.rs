@@ -608,7 +608,7 @@ pub(in crate::cmd::layout) fn chart_notices(
                         (format!("{unnamed} boxes"), "have", "they keep their")
                     };
                     said.push((
-                        format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger"),
+                        format!("{boxes} of the chart {have} no room for {what}: {keep} colour, unnamed, until the chart is larger or the names shorter"),
                         code,
                     ));
                 }
@@ -616,13 +616,13 @@ pub(in crate::cmd::layout) fn chart_notices(
                     let (boxes, are) = if thin == 1 { ("1 box".to_string(), "is") } else { (format!("{thin} boxes"), "are") };
                     said.push((
                         format!(
-                            "{boxes} of the chart {are} under 1 pt across: drawn wider than {} share until the chart is larger",
+                            "{boxes} of the chart {are} drawn under 1 pt across, not to {} share, until the chart is larger",
                             if thin == 1 { "its" } else { "their" }
                         ),
                         code,
                     ));
                 }
-                return said;
+                return one_per_code(said);
             }
         };
         // A treemap drawn as its placeholder draws none of its values: a loss; bars' placeholders
@@ -630,7 +630,23 @@ pub(in crate::cmd::layout) fn chart_notices(
         let code = matches!(why, Crowded::TreemapHead).then_some(LossCode::DroppedChartShape);
         said.push((text, code));
     }
-    said
+    one_per_code(said)
+}
+
+/// A chart's notes with those of each loss code joined in one, where the first of them was, so a
+/// chart says each kind of loss once, with each of its counts (#2860).
+fn one_per_code(said: Vec<ChartNote>) -> Vec<ChartNote> {
+    let mut out: Vec<ChartNote> = Vec::with_capacity(said.len());
+    for (text, code) in said {
+        match out.iter_mut().find(|(_, c)| code.is_some() && *c == code) {
+            Some((joined, _)) => {
+                joined.push_str("; ");
+                joined.push_str(&text);
+            }
+            None => out.push((text, code)),
+        }
+    }
+    out
 }
 
 /// What [`say_chart_losses`] says of the chart `kind` of `layer` and `field`, drawing `data`.

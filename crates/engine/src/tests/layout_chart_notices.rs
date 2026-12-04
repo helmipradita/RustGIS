@@ -369,14 +369,15 @@ fn a_treemap_says_what_it_leaves_out() {
     assert!(t.iter().any(|(t, c)| t == head && *c == Some(rustgis_data::loss::LossCode::DroppedChartShape)), "{t:?}");
     // Without its title, its box is too small for its name; with values, for its value too.
     let t = said(&mut s, "layout.update", json!({"element": sites, "title": ""}));
-    let one = "1 box of the chart has no room for its name: it keeps its colour, unnamed, until the chart is larger";
+    let one = "1 box of the chart has no room for its name: it keeps its colour, unnamed, until the chart is larger or the names shorter";
     assert!(t.iter().any(|t| t == one), "{t:?}");
     assert!(!t.iter().any(|t| t == head), "{t:?}");
     let t = said(&mut s, "layout.update", json!({"element": sites, "values": true}));
     assert!(t.iter().any(|t| t.contains("no room for its name and value") || t.contains("no room for their names and values")), "{t:?}");
     let all = exported(&mut s, "png");
-    assert!(all.iter().any(|t| t == &of(&s, sites, NO_BOX)), "{all:?}");
-    assert!(all.iter().any(|t| t.contains("no room for")), "{all:?}");
+    // Both losses of the chart in one notice, each with its count.
+    let one = all.iter().filter(|t| t.starts_with(&of(&s, sites, ""))).collect::<Vec<_>>();
+    assert!(one.len() == 1 && one[0].contains(NO_BOX) && one[0].contains("no room for"), "{all:?}");
     assert!(!all.iter().any(|t| t.contains(&format!("({clean})"))), "the clean one isn't named: {all:?}");
 }
 
@@ -426,7 +427,9 @@ fn a_treemaps_losses_carry_their_code() {
     let mark = s.notice_mark();
     exported(&mut s, "png");
     let t = coded(&s, mark);
-    assert!(t.iter().filter(|(_, c)| *c == Some(LossCode::DroppedChartShape)).count() >= 2, "{t:?}");
+    // One coded notice for the chart, naming both of its losses.
+    let losses: Vec<_> = t.iter().filter(|(_, c)| *c == Some(LossCode::DroppedChartShape)).collect();
+    assert!(losses.len() == 1 && losses[0].0.contains("gets no box") && losses[0].0.contains("no room for"), "{t:?}");
     // A box under a point across is drawn wider than its share, and says so with the code.
     let mut ds = Dataset::new("Wide", GeometryType::Point, vec![Field::new("n", FieldType::Double)]);
     for n in [10000.0, 1.0] {
@@ -437,8 +440,8 @@ fn a_treemaps_losses_carry_their_code() {
     s.run("layout.addElement", &json!({"kind": "chart", "layer": "Wide", "field": "n", "form": "treemap", "title": "", "w": 60, "h": 40}))
         .unwrap();
     let t = coded(&s, mark);
-    let thin = "1 box of the chart is under 1 pt across: drawn wider than its share until the chart is larger";
-    assert!(t.iter().any(|(t, c)| t == thin && *c == Some(LossCode::DroppedChartShape)), "{t:?}");
+    let thin = "1 box of the chart is drawn under 1 pt across, not to its share, until the chart is larger";
+    assert!(t.iter().any(|(t, c)| t.contains(thin) && *c == Some(LossCode::DroppedChartShape)), "{t:?}");
     // A clean treemap and bars say no coded loss.
     let mark = s.notice_mark();
     chart(&mut s, json!({"form": "treemap", "title": "", "w": 80, "h": 60}));
