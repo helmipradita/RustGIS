@@ -1461,3 +1461,7 @@ mod extent_tests;
 #[cfg(test)]
 #[path = "layout/page_scale_tests.rs"]
 mod page_scale_tests;
+
+#[cfg(test)]
+#[path = "layout/off_page_tests.rs"]
+mod off_page_tests;
