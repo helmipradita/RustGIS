@@ -162,7 +162,8 @@ fn chart_notice_lines(layout: &Layout, drawn: &[rustgis_render::layout::DrawnCha
 /// order first met, naming the charts it is true of by name and id, each once whatever the pages:
 /// the first ten, and how many more. A chart given its layout's index, as a report's pages give
 /// it, is named with that layout, and is another chart than one of the same id in another layout.
-/// Each keeps the code of the loss it says ([`ChartNote`]).
+/// Each keeps the code of the loss it says ([`ChartNote`]); those of one code are joined in one,
+/// each chart named with its own counts, so an export says each kind of loss once.
 pub(in crate::cmd) fn chart_notice_lines_in<'a>(
     drawn: impl IntoIterator<Item = (Option<usize>, &'a Layout, &'a rustgis_render::layout::DrawnChart)>,
 ) -> Vec<ChartNote> {
@@ -182,17 +183,19 @@ pub(in crate::cmd) fn chart_notice_lines_in<'a>(
             }
         }
     }
-    said.into_iter()
-        .map(|(note, charts)| {
-            let n = charts.len();
-            let mut names = charts.into_iter().take(10).map(|(_, named)| named).collect::<Vec<_>>().join(", ");
-            if n > 10 {
-                names.push_str(&format!(" and {} more", n - 10));
-            }
-            let (note, code) = note;
-            (if n == 1 { format!("Chart {names}: {note}") } else { format!("{n} charts ({names}): {note}") }, code)
-        })
-        .collect()
+    one_per_code(
+        said.into_iter()
+            .map(|(note, charts)| {
+                let n = charts.len();
+                let mut names = charts.into_iter().take(10).map(|(_, named)| named).collect::<Vec<_>>().join(", ");
+                if n > 10 {
+                    names.push_str(&format!(" and {} more", n - 10));
+                }
+                let (note, code) = note;
+                (if n == 1 { format!("Chart {names}: {note}") } else { format!("{n} charts ({names}): {note}") }, code)
+            })
+            .collect(),
+    )
 }
 
 /// The section lines an export doesn't draw, each with the pages it is missing from.

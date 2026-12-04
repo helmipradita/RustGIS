@@ -594,13 +594,15 @@ pub(in crate::cmd::layout) fn chart_notices(
             Crowded::Boxes { unnamed, thin } => {
                 let code = Some(LossCode::DroppedChartShape);
                 if unnamed > 0 {
-                    // With values, a box needs room for its value as well as its name.
+                    // What a box writes: its name when the chart has names, its value when it has values.
                     let valued = e.kind.chart_look().is_some_and(|l| l.values);
-                    let what = match (unnamed == 1, valued) {
-                        (true, false) => "its name",
-                        (true, true) => "its name and value",
-                        (false, false) => "their names",
-                        (false, true) => "their names and values",
+                    let what = match (unnamed == 1, data.labelled, valued) {
+                        (true, true, true) => "its name and value",
+                        (true, false, true) => "its value",
+                        (true, _, false) => "its name",
+                        (false, true, true) => "their names and values",
+                        (false, false, true) => "their values",
+                        (false, _, false) => "their names",
                     };
                     let (boxes, have, keep) = if unnamed == 1 {
                         ("1 box".to_string(), "has", "it keeps its")
@@ -635,7 +637,7 @@ pub(in crate::cmd::layout) fn chart_notices(
 
 /// A chart's notes with those of each loss code joined in one, where the first of them was, so a
 /// chart says each kind of loss once, with each of its counts (#2860).
-fn one_per_code(said: Vec<ChartNote>) -> Vec<ChartNote> {
+pub(in crate::cmd::layout) fn one_per_code(said: Vec<ChartNote>) -> Vec<ChartNote> {
     let mut out: Vec<ChartNote> = Vec::with_capacity(said.len());
     for (text, code) in said {
         match out.iter_mut().find(|(_, c)| code.is_some() && *c == code) {

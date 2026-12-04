@@ -462,3 +462,46 @@ fn a_treemaps_losses_carry_their_code() {
     let t = said(&mut s, "layout.update", json!({"element": id, "statistic": "mean"}));
     assert!(t.iter().any(|t| t.contains("drawn as bars again")), "{t:?}");
 }
+
+/// An export says a treemap's losses in one coded notice however many charts have them, each named
+/// with its own counts; an unlabelled chart's crowded boxes are said to lack room for their value,
+/// not a name it doesn't draw (#2860).
+#[test]
+fn an_export_says_each_kind_of_treemap_loss_once() {
+    use rustgis_data::loss::LossCode;
+    let mut s = shops();
+    let mut ds =
+        Dataset::new("Sites", GeometryType::Point, vec![Field::new("region", FieldType::Text), Field::new("n", FieldType::Double)]);
+    for (region, n) in [("A", 5.0), ("B", 0.0), ("C", -1.0), ("D", 3.0)] {
+        ds.push(Some(Geometry::Point(rustgis_data::Coord::new(0.0, 0.0))), vec![Data::Text(region.into()), Data::Float(n)]);
+    }
+    s.map_mut().add_dataset(ds);
+    let add = |s: &mut Session, extra: Value| {
+        let mut p = json!({"kind": "chart", "layer": "Sites", "field": "n", "group": "region", "form": "treemap", "w": 80, "h": 60});
+        if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        s.run("layout.addElement", &p).unwrap()["element"].as_u64().unwrap()
+    };
+    let one = add(&mut s, json!({}));
+    let two = add(&mut s, json!({"bars": 3}));
+    let mark = s.notice_mark();
+    exported(&mut s, "png");
+    let coded: Vec<_> =
+        s.notices_since(mark).iter().filter(|n| n.loss() == Some(LossCode::DroppedChartShape)).map(|n| n.text.clone()).collect();
+    assert_eq!(coded.len(), 1, "{coded:?}");
+    assert!(coded[0].contains(&format!("({one})")) && coded[0].contains(&format!("({two})")), "{coded:?}");
+    // Unlabelled, with values, in a small box: its boxes lack room for their value.
+    let mut wide = Dataset::new("Wide", GeometryType::Point, vec![Field::new("n", FieldType::Double)]);
+    for n in [1000.0, 900.0, 800.0] {
+        wide.push(Some(Geometry::Point(rustgis_data::Coord::new(0.0, 0.0))), vec![Data::Float(n)]);
+    }
+    s.map_mut().add_dataset(wide);
+    let t = said(
+        &mut s,
+        "layout.addElement",
+        json!({"kind": "chart", "layer": "Wide", "field": "n", "form": "treemap", "values": true, "title": "", "w": 6, "h": 6}),
+    );
+    assert!(t.iter().any(|t| t.contains("no room for their values") || t.contains("no room for its value:")), "{t:?}");
+    assert!(!t.iter().any(|t| t.contains("name and value") || t.contains("names and values")), "{t:?}");
+}
