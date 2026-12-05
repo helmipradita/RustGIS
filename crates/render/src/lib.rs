@@ -6109,12 +6109,12 @@ fn render_frame(
                 }
             };
             // False for a layer drawn elsewhere: nothing goes into the picture for it.
+            let upright_layer = upright.contains(&lid);
             let mut drawn_here = true;
             if !gpu_done {
                 let dest = if direct { &mut pm } else { &mut target };
                 let aggregate = layer.aggregation.filter(|_| layer.bins_points());
                 let extrude = layer.extrusion.as_ref().filter(|_| layer.geometry_type() == GeometryType::Polygon && globe.is_none());
-                let upright_layer = upright.contains(&layer.id);
                 if let Some(a) = aggregate {
                     bins.add((w, h), ctx, &geoms, &rows, a);
                     aggregate_symbol.get_or_insert_with(|| layer.symbol(0));
@@ -6152,6 +6152,7 @@ fn render_frame(
                 } else {
                     // Drawn in bands on several threads on a large frame (#1067), from here to the
                     // layer's diagrams.
+                    let mut drew_any = false;
                     dest.begin_bands();
                     let mut stroke_paths = stroke_paths::Paths::default();
                     // Symbol levels: lines with stacked strokes wait, and go down a level at a time
@@ -6209,6 +6210,7 @@ fn render_frame(
                         if rows.get(row) != Some(&true) || !(visible(&e) || marked_in()) {
                             continue;
                         }
+                        drew_any = true;
                         // A picture draws in its row's turn, so graphics keep their order. (On the globe
                         // the geometry and `px` are both longitude/latitude, so the corners land right.)
                         if layer.graphics && rustgis_map::graphics::kind(ds_ptr, row) == "picture" {
@@ -6287,6 +6289,9 @@ fn render_frame(
                         draw_diagrams(dest);
                     }
                     dest.end_bands();
+                    if upright_layer && !drew_any {
+                        drawn_here = false;
+                    }
                 }
                 cpu_dirty |= drawn_here;
                 layer_drew |= drawn_here;
@@ -6417,15 +6422,9 @@ fn render_frame(
             // A layer wholly transparent shows no points to keep off, and takes none of the room of those that do:
             // not gathered, nor kept, so that a kept frame gathers them when it shows again.
             let unseen = opacity <= 0.0;
-            // (A layer standing up over a tilted view has its points from the markers drawn there, and
-            // draws no lines in it, so none of those is an obstacle.)
-            if labels.obstacle_weight > 0
-                && !unseen
-                && !display.paused
-                && !layer.bins_points()
-                && !layer.graphics
-                && !upright.contains(&lid)
-            {
+            // (A layer standing up over a tilted view has its points from the markers drawn there;
+            // any lines or polygons it has still draw on the ground, so those remain obstacles.)
+            if labels.obstacle_weight > 0 && !unseen && !display.paused && !layer.bins_points() && !layer.graphics {
                 // Only those near enough the frame to reach a label, so they cost what is in view.
                 let near = f64::from(LabelGrid::MARGIN);
                 let (right, bottom) = (ctx.view.width + near, ctx.view.height + near);
@@ -6461,6 +6460,9 @@ fn render_frame(
                         break;
                     }
                     let Some(g) = g else { continue };
+                    if upright_layer && matches!(g, Geometry::Point(_) | Geometry::MultiPoint(_)) {
+                        continue;
+                    }
                     let (points, outlined) = match g {
                         Geometry::Point(c) => (std::slice::from_ref(c), false),
                         Geometry::MultiPoint(v) => (v.as_slice(), false),
